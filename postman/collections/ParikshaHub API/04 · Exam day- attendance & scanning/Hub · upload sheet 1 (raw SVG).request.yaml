@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Raw bytes, not JSON: the server hashes exactly what arrives and compares with the manifest. Edit one
+  character of the body and send again: **422 checksum mismatch**.
+url: "{{scoringUrl}}/hub/batches/{{batchId}}/sheets/1"
+method: PUT
+headers:
+  Content-Type: image/svg+xml
+body:
+  type: text
+  content: "{{sheetSvg}}"
+auth:
+  type: bearer
+  credentials:
+    token: "{{hubToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("stored (or already stored)", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));
+    language: text/javascript
+order: 8000

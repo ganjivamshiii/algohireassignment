@@ -1,0 +1,15 @@
+$kind: http-request
+description: The scanned SVG (open the response in *Visualize* / save to file).
+url: "{{scoringUrl}}/admin/sheets/{{reviewSheetId}}/image?raw=1"
+method: GET
+queryParams:
+  raw: "1"
+auth:
+  type: bearer
+  credentials:
+    token: "{{expertToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("image or nothing to review", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+    language: text/javascript
+order: 2000

@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Live checks on registration's own data: one SUCCESS per (applicant, purpose), every duplicate refunded,
+  paid status matches a payment.
+url: "{{registrationUrl}}/_audit/invariants"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status 200", () => pm.response.to.have.status(200));
+      const j = pm.response.json();
+      Object.entries(j).forEach(([k, v]) => pm.test("invariant " + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));
+    language: text/javascript
+order: 15000

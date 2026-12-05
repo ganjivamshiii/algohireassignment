@@ -1,0 +1,16 @@
+{
+  "name": "@ph/scoring",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "api": "tsx src/api.ts",
+    "scan-worker": "tsx src/scan-worker.ts",
+    "scoring-worker": "tsx src/scoring-worker.ts",
+    "migrate": "tsx src/migrate.ts",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@ph/common": "*"
+  }
+}

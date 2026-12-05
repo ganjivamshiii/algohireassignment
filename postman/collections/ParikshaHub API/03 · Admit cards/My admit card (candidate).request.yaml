@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  `READY` with a short-lived download link, `QUEUED` with `cardsAhead` (your position), or `REVOKED`.
+  Saves `verifyToken` for the next request.
+url: "{{allocationUrl}}/applicants/{{applicantId}}/admit-card"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{candidateToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const c = pm.response.json();
+      pm.test("known state", () => pm.expect(c.state).to.be.oneOf(["READY", "QUEUED", "REVOKED", "NOT_SCHEDULED"]));
+      if (c.verifyToken) pm.collectionVariables.set("verifyToken", c.verifyToken);
+    language: text/javascript
+order: 3000

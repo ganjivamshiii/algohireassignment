@@ -1,0 +1,24 @@
+{
+  "name": "parikshahub",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "simulators/*",
+    "scenarios"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "vitest run --dir apps --dir packages",
+    "db:generate": "npm run db:generate -w @ph/registration && npm run db:generate -w @ph/allocation"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "drizzle-kit": "^0.31.11",
+    "fast-check": "^4.11.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^3.2.7"
+  }
+}

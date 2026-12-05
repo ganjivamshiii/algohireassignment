@@ -1,0 +1,11 @@
+# Use this workspace to collaborate
+workspace:
+  id: cd256246-450a-4dff-a95d-35e9960fe15b
+
+localResources:
+  specs:
+    - ../docs/openapi.yaml
+
+cloudResources:
+  collections:
+    ../postman/collections/ParikshaHub API: 1bb80aec-b68a-4d36-99e9-1729f8251e5d

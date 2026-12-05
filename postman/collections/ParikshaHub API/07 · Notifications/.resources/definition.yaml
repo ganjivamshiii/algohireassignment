@@ -1,0 +1,6 @@
+$kind: collection
+description: |-
+  **Service:** notifications (port 3005). One row per (candidate, kind, ref, channel) — the unique key is
+  what makes "nobody messaged twice" true. SMS is rate-limited to 100/s; an SMS without a delivery
+  receipt in 10 minutes becomes UNCONFIRMED and is resent on WhatsApp (scenario 13).
+order: 8000

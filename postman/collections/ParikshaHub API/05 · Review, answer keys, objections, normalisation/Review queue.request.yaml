@@ -1,0 +1,20 @@
+$kind: http-request
+description: Sheets needing a human. Saves the first one's id.
+url: "{{scoringUrl}}/admin/review-queue?limit=5"
+method: GET
+queryParams:
+  limit: "5"
+auth:
+  type: bearer
+  credentials:
+    token: "{{expertToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const q = pm.response.json();
+      if (q.items.length) pm.collectionVariables.set("reviewSheetId", q.items[0].id);
+      pm.test("total is a number", () => pm.expect(q.total).to.be.a("number"));
+    language: text/javascript
+order: 1000

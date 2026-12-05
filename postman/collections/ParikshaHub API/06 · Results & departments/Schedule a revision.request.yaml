@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  ⚠️ Publishes results. Needs FINAL keys and a normalisation version. `publishAt` in the future keeps it
+  invisible until then; a correction (revision ≥ 2) must have a reason.
+url: "{{resultsUrl}}/admin/results/revisions"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "normVersionId": "{{normVersionId}}",
+      "publishAt": "2026-12-31T10:00:00Z",
+      "reason": "Result published"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("scheduled or refused with a reason", () => pm.expect(pm.response.code).to.be.oneOf([201, 400, 404, 409]));
+    language: text/javascript
+order: 2000

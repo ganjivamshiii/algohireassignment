@@ -1,0 +1,15 @@
+{
+  "name": "@ph/notifications",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "api": "tsx src/api.ts",
+    "worker": "tsx src/worker.ts",
+    "migrate": "tsx src/migrate.ts",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@ph/common": "*"
+  }
+}

@@ -1,0 +1,27 @@
+$kind: http-request
+description: |-
+  Stores the photo in object storage (versioned key) and emits **ApplicantPhotoUpdated** through the
+  outbox *in the same transaction*. Allocation consumes it and re-issues the admit card at **urgent**
+  priority (scenario 5). Check *04 · Admit cards → My admit card* a few seconds later: version goes up.
+url: "{{registrationUrl}}/applicants/{{applicantId}}/photo"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "contentType": "image/png"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{candidateToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+      pm.test("photo version increased", () => pm.expect(pm.response.json().photoVersion).to.be.above(0));
+    language: text/javascript
+order: 5000

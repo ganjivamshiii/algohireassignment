@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Keyset pagination: pass the last `application_no` as `after` for the next page. Filter with `centre=`.
+  Hub staff can read it (to print attendance sheets) but not change anything.
+url: "{{allocationUrl}}/admin/roster?limit=20&after="
+method: GET
+queryParams:
+  limit: "20"
+  after: ""
+auth:
+  type: bearer
+  credentials:
+    token: "{{hubToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 5000

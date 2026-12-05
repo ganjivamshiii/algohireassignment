@@ -1,0 +1,15 @@
+$kind: http-request
+description: "A candidate reading their own record. Try changing the id to someone else's: you get **403**."
+url: "{{registrationUrl}}/applicants/{{applicantId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{candidateToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+      pm.test("fee status present", () => pm.expect(pm.response.json().feeStatus).to.be.a("string"));
+    language: text/javascript
+order: 3000

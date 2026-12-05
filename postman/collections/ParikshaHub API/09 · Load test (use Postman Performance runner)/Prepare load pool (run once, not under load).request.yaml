@@ -1,0 +1,21 @@
+$kind: http-request
+description: Fetches 2,000 candidates (application no + DOB) into the `loadPool` variable.
+url: "{{registrationUrl}}/admin/applicants?feeStatus=SETTLED&limit=2000"
+method: GET
+queryParams:
+  feeStatus: SETTLED
+  limit: "2000"
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const pool = pm.response.json().map(a => ({ no: a.applicationNo, dob: a.dob, id: a.id }));
+      pm.collectionVariables.set("loadPool", JSON.stringify(pool));
+      pm.test("pool filled", () => pm.expect(pool.length).to.be.above(100));
+    language: text/javascript
+order: 1000

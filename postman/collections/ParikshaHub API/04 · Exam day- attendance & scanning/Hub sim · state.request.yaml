@@ -1,0 +1,11 @@
+$kind: http-request
+description: What the simulated hubs have sent so far.
+url: "{{hubUrl}}/_control/state"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 4000

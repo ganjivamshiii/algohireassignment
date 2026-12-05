@@ -1,0 +1,58 @@
+$kind: collection
+description: |-
+  # ParikshaHub — learn the platform by calling it
+
+  The folders follow the life of one exam: **register & pay → seats → admit cards → exam day
+  scanning → review/keys/objections → results → notifications**, then events/ops and a load test.
+
+  ## Setup
+  1. `docker compose up -d --build` in the repo (and ideally `docker compose run --rm runner all` once,
+     so every stage has data).
+  2. Import this collection (and optionally the *ParikshaHub-local* environment — URLs are also
+     collection variables, so it works without one).
+  3. Run folder **00 · Start here** with the Collection Runner. It logs in every role and picks a
+     candidate; tokens and ids are saved in collection variables.
+  4. Walk the folders in order. Every request's description says *what it does and why*; the **Tests**
+     tab shows what must hold (often one of the brief's invariants).
+
+  Requests marked ⚠️ change data significantly (publishing results, cancelling a centre, final keys).
+  Reset everything with `docker compose down -v && docker compose up -d --build`.
+variables:
+  registrationUrl: http://localhost:3001
+  allocationUrl: http://localhost:3002
+  scoringUrl: http://localhost:3003
+  resultsUrl: http://localhost:3004
+  notificationsUrl: http://localhost:3005
+  gatewayUrl: http://localhost:4001
+  hubUrl: http://localhost:4002
+  smsUrl: http://localhost:4003
+  whatsappUrl: http://localhost:4004
+  deptUrl: http://localhost:4005
+  adminToken: ""
+  expertToken: ""
+  hubToken: ""
+  financeToken: ""
+  deptToken: ""
+  candidateToken: ""
+  applicantId: ""
+  applicationNo: ""
+  dob: ""
+  paymentId: ""
+  objectionId: ""
+  objectionPaymentId: ""
+  allocationRunId: ""
+  cardRunId: ""
+  verifyToken: ""
+  centreCode: ""
+  batchId: ""
+  batchRef: ""
+  sheetSvg: ""
+  reviewSheetId: ""
+  processId: ""
+  normVersionId: ""
+  revisionNo: ""
+  loadPool: ""
+  newApplicantId: ""
+  newApplicationNo: ""
+  newPaymentId: ""
+  sheetSha: ""

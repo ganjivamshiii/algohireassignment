@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Opens (or resumes) the ₹500 order at the gateway. Only works for the applicant you created above
+  (seeded applicants have already paid). Run it twice: the second call returns the **same** `paymentId`
+  with `resumed: true`.
+url: "{{registrationUrl}}/applicants/{{newApplicantId}}/payments"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("order opened or resumed", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 403, 404, 409]));
+      if (pm.response.code < 300) pm.collectionVariables.set("newPaymentId", pm.response.json().paymentId);
+    language: text/javascript
+order: 6000

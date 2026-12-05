@@ -1,0 +1,15 @@
+$kind: http-request
+description: "Pull alternative to the webhook: ordered by `seq`, so a department can catch up after downtime."
+url: "{{resultsUrl}}/departments/DEPT01/notifications?afterSeq=0"
+method: GET
+queryParams:
+  afterSeq: "0"
+auth:
+  type: bearer
+  credentials:
+    token: "{{deptToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 8000

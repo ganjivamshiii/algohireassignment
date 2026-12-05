@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto';
+import { eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  canSeeApplicant,
+  clock,
+  createApp,
+  DEMO_STAFF,
+  emit,
+  EVENT_TYPES,
+  getQueue,
+  HttpError,
+  listen,
+  requireRole,
+  signToken,
+  startOutboxRelay,
+  storage,
+  type ApplicantPhotoUpdatedV1,
+} from '@ph/common';
+import { db, SCHEMA } from './db';
+import { verifySignature } from './gateway';
+import { applySignal, auditPayments, startPayment } from './payments';
+import { applicants, outbox, payments, refunds, snapshots } from './schema';
+import { config } from './db';
+
+/**
+ * Registration HTTP API: login (candidate by applicationNo+dob, staff from the
+ * demo list), applicant sign-up and photo upload, fee/objection payments and the
+ * signed gateway webhook, refunds, and closing registration. This process also
+ * runs the outbox relay for the registration schema.
+ */
+const app = createApp({ replay: { db, schema: SCHEMA } });
+
+app.post('/auth/login', async (req, res) => {
+  const { username, password, applicationNo, dob } = req.body ?? {};
+  if (applicationNo && dob) {
+    const [a] = await db.select().from(applicants).where(eq(applicants.applicationNo, String(applicationNo)));
+    if (!a || a.dob !== String(dob)) throw new HttpError(401, 'invalid credentials');
+    return void res.json({ token: signToken({ sub: a.id, role: 'candidate', applicantId: a.id, applicationNo: a.applicationNo }), role: 'candidate', applicantId: a.id });
+  }
+  const staff = DEMO_STAFF.find((u) => u.username === username && u.password === password);
+  if (!staff) throw new HttpError(401, 'invalid credentials');
+  const { password: _pw, ...claims } = staff;
+  res.json({ token: signToken({ sub: staff.username, ...claims }), role: staff.role });
+});
+
+const NewApplicant = z.object({
+  name: z.string().min(2).max(120),
+  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  phone: z.string().regex(/^\d{10}$/),
+  email: z.string().email(),
+  districtPrefs: z.array(z.number().int().min(1).max(30)).length(3).refine((a) => new Set(a).size === 3, 'distinct districts'),
+  pwd: z.boolean().default(false),
+  needsScribe: z.boolean().default(false),
+  feeWaiver: z.boolean().default(false),
+});
+
+app.post('/applicants', async (req, res) => {
+  const body = NewApplicant.parse(req.body);
+  // Registration is "closed" once a snapshot exists; the snapshot is what downstream services consume.
+  const [closed] = await db.select({ id: snapshots.id }).from(snapshots).limit(1);
+  if (closed) throw new HttpError(409, 'registration is closed');
+  const now = await clock.now();
+  const [{ n }] = (await db.execute(sql`select nextval(${sql.raw("'registration.application_no_seq'")})::int as n`)).rows as any;
+  const [a] = await db
+    .insert(applicants)
+    .values({
+      id: randomUUID(),
+      applicationNo: `PH${String(n).padStart(7, '0')}`,
+      ...body,
+      // A scribe is only granted to PwD candidates, regardless of what the client sent.
+      needsScribe: body.pwd && body.needsScribe,
+      feeStatus: body.feeWaiver ? 'WAIVED' : 'UNPAID',
+      appliedAt: now,
+    })
+    .returning();
+  res.status(201).json({ id: a!.id, applicationNo: a!.applicationNo, feeStatus: a!.feeStatus });
+});
+
+app.get('/admin/applicants', requireRole('admin'), async (req, res) => {
+  const feeStatus = String(req.query.feeStatus ?? 'UNPAID');
+  const limit = Math.min(Number(req.query.limit ?? 20), 5000);
+  const offset = Number(req.query.offset ?? 0);
+  const rows = await db
+    .select({ id: applicants.id, applicationNo: applicants.applicationNo, dob: applicants.dob, feeStatus: applicants.feeStatus })
+    .from(applicants)
+    .where(feeStatus === 'SETTLED' ? sql`fee_status in ('PAID','WAIVED')` : eq(applicants.feeStatus, feeStatus))
+    .orderBy(applicants.applicationNo)
+    .limit(limit)
+    .offset(offset);
+  res.json(rows);
+});
+
+app.get('/applicants/:id', async (req, res) => {
+  if (!canSeeApplicant(req.principal, req.params.id)) throw new HttpError(403, 'forbidden');
+  const [a] = await db.select().from(applicants).where(eq(applicants.id, req.params.id));
+  if (!a) throw new HttpError(404, 'not found');
+  res.json(a);
+});
+
+/**
+ * Replaces the applicant's photo. Each upload gets a new versioned key (never
+ * overwritten), so an already-rendered admit card keeps pointing at the image it
+ * was built from. The row lock serialises concurrent uploads; the outbox event
+ * tells allocation to re-issue admit cards with the new photo.
+ */
+app.post('/applicants/:id/photo', async (req, res) => {
+  if (!canSeeApplicant(req.principal, req.params.id, ['admin'])) throw new HttpError(403, 'forbidden');
+  const { imageBase64, contentType = 'image/png' } = req.body ?? {};
+  if (typeof imageBase64 !== 'string' || imageBase64.length < 10) throw new HttpError(400, 'imageBase64 required');
+  const result = await db.transaction(async (tx) => {
+    const [a] = await tx.select().from(applicants).where(eq(applicants.id, req.params.id)).for('update');
+    if (!a) throw new HttpError(404, 'not found');
+    const photoVersion = a.photoVersion + 1;
+    const photoKey = `photos/${a.id}/v${photoVersion}`;
+    await storage.put(photoKey, Buffer.from(imageBase64, 'base64'), contentType);
+    await tx.update(applicants).set({ photoKey, photoVersion }).where(eq(applicants.id, a.id));
+    await emit<ApplicantPhotoUpdatedV1>(tx, outbox, {
+      type: EVENT_TYPES.ApplicantPhotoUpdated,
+      version: 1,
+      aggregateId: a.id,
+      payload: { applicantId: a.id, photoKey, photoVersion },
+    });
+    return { photoKey, photoVersion };
+  });
+  res.json(result);
+});
+
+/** Starts (or resumes) the exam-fee payment, or an objection-fee payment when objectionId is given. 201 = new, 200 = resumed. */
+app.post('/applicants/:id/payments', async (req, res) => {
+  if (!canSeeApplicant(req.principal, req.params.id)) throw new HttpError(403, 'forbidden');
+  const objectionId = req.body?.objectionId;
+  const out = objectionId
+    ? await startPayment(req.params.id, `OBJECTION:${objectionId}`, config.objectionFee)
+    : await startPayment(req.params.id, 'EXAM_FEE', config.examFee);
+  res.status(out.created ? 201 : 200).json({
+    paymentId: out.payment.id,
+    status: out.payment.status,
+    amount: out.payment.amount,
+    payUrl: out.payUrl,
+    resumed: !out.created,
+  });
+});
+
+app.get('/payments/:id', async (req, res) => {
+  const [p] = await db.select().from(payments).where(eq(payments.id, req.params.id));
+  // 404 rather than 403 so payment ids can't be probed for existence.
+  if (!p || !canSeeApplicant(req.principal, p.applicantId, ['admin', 'finance'])) throw new HttpError(404, 'not found');
+  const [r] = await db.select().from(refunds).where(eq(refunds.paymentId, p.id));
+  res.json({ ...p, refund: r ?? null });
+});
+
+/**
+ * Gateway webhook. Unauthenticated by JWT; trust comes from the HMAC over the raw
+ * body. The gateway may deliver late, out of order or more than once: applySignal
+ * absorbs all of that, so we always 200 once the signature checks out.
+ */
+app.post('/payments/callback', async (req, res) => {
+  if (!verifySignature((req as any).rawBody ?? '', req.header('x-signature'))) throw new HttpError(401, 'bad signature');
+  const { orderId, status, txnId } = req.body ?? {};
+  const outcome = status === 'SUCCESS' ? 'SUCCESS' : status === 'FAILED' ? 'FAILED' : 'PENDING';
+  const r = await applySignal({ paymentId: orderId, outcome, source: 'callback', txnId, raw: req.body });
+  res.json({ ok: true, ...r });
+});
+
+app.post('/internal/refunds', requireRole('system', 'finance'), async (req, res) => {
+  const { paymentId, reason } = req.body ?? {};
+  const { requestRefund, enqueueRefund } = await import('./payments');
+  const [p] = await db.select().from(payments).where(eq(payments.id, paymentId));
+  if (!p || p.status !== 'SUCCESS') throw new HttpError(409, 'only a successful payment can be refunded');
+  const refundId = await db.transaction((tx) => requestRefund(tx, paymentId, p.amount, String(reason ?? 'refund')));
+  await enqueueRefund(refundId);
+  res.json({ refundId });
+});
+
+/** Async close: fixed jobId means repeated clicks enqueue a single snapshot job. */
+app.post('/admin/registration/close', requireRole('admin'), async (_req, res) => {
+  const job = await getQueue('registration.snapshot').add('snapshot', {}, { jobId: 'registration-snapshot' });
+  res.status(202).json({ jobId: job.id });
+});
+
+app.get('/admin/registration/snapshot', requireRole('admin'), async (_req, res) => {
+  const rows = await db.select().from(snapshots);
+  res.json(rows);
+});
+
+app.get('/_audit/invariants', requireRole('admin', 'finance'), async (_req, res) => {
+  res.json(await auditPayments());
+});
+
+startOutboxRelay(db, SCHEMA);
+listen(app);

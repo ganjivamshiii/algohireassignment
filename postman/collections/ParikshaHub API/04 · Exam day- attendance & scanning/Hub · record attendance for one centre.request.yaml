@@ -1,0 +1,30 @@
+$kind: http-request
+description: |-
+  Attendance records are versioned by `recordedAt`: the newest wins even if an older correction arrives
+  later. Marking someone ABSENT who has a sheet raises an alert instead of silently scoring it.
+url: "{{scoringUrl}}/centres/{{centreCode}}/attendance"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "shiftId": 1,
+      "records": [
+        {
+          "applicationNo": "{{applicationNo}}",
+          "status": "PRESENT",
+          "recordedAt": "2026-12-05T04:00:00Z"
+        }
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{hubToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("accepted", () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 404]));
+    language: text/javascript
+order: 6000

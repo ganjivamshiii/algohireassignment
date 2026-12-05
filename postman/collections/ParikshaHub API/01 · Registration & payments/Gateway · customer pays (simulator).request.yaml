@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Plays the customer on the gateway's checkout page. The simulator then sends a **signed callback**
+  (HMAC) to registration. In the browser the same page is `GET /orders/:id/pay`.
+url: "{{gatewayUrl}}/orders/{{newPaymentId}}/pay"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "result": "SUCCESS"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("accepted", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+    language: text/javascript
+order: 7000

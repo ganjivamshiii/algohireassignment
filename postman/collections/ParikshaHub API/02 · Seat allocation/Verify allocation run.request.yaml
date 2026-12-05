@@ -1,0 +1,23 @@
+$kind: http-request
+description: Recompute without writing and compare hashes.
+url: "{{allocationUrl}}/admin/allocation/runs"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "kind": "VERIFY"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("queued", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));
+      if (pm.response.code === 202) pm.collectionVariables.set("allocationRunId", pm.response.json().runId);
+    language: text/javascript
+order: 2000

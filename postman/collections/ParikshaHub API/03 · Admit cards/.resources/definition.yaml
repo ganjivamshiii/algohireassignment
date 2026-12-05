@@ -1,0 +1,6 @@
+$kind: collection
+description: |-
+  Cards are generated in chunks by workers (`FOR UPDATE SKIP LOCKED`, one transaction per card), so a
+  crash loses at most the card in flight (scenario 4). Each card has a QR token; the gate scans it and
+  calls the public verify endpoint. Only the **latest** version at an **active** centre verifies.
+order: 4000

@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Authorisation check: candidates are confined to their own applicantId."
+url: "{{registrationUrl}}/applicants/00000000-0000-0000-0000-000000000000"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{candidateToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 403", () => pm.response.to.have.status(403));
+    language: text/javascript
+order: 4000

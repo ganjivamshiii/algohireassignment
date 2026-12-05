@@ -1,0 +1,11 @@
+$kind: collection
+description: |-
+  **Service:** allocation (port 3002). Seats candidates from the registration snapshot.
+
+  **Policy** (pure function, `allocate.ts`): accessibility candidates first and only on ground floor;
+  then earliest application first; preferred districts in order; upper floors used before ground floors
+  so ground seats stay available; overflow to the district with most free seats.
+
+  **Determinism**: a VERIFY run recomputes from the same inputs and must produce the same hash.
+  A second COMMIT for the same snapshot is refused (409) by a partial unique index.
+order: 3000

@@ -1,0 +1,26 @@
+$kind: http-request
+description: |-
+  Admin list of applicants. Picks the first one with a settled fee and stores
+  `applicantId`, `applicationNo` and `dob` so the candidate requests below have someone to act as.
+url: "{{registrationUrl}}/admin/applicants?feeStatus=SETTLED&limit=50"
+method: GET
+queryParams:
+  feeStatus: SETTLED
+  limit: "50"
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const list = pm.response.json();
+      pm.test("seed data present", () => pm.expect(list.length).to.be.above(0));
+      const c = list[7] || list[0];
+      pm.collectionVariables.set("applicantId", c.id);
+      pm.collectionVariables.set("applicationNo", c.applicationNo);
+      pm.collectionVariables.set("dob", c.dob);
+    language: text/javascript
+order: 16000

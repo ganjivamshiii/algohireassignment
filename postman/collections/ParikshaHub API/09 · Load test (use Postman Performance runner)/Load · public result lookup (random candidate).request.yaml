@@ -1,0 +1,22 @@
+$kind: http-request
+description: The hottest endpoint on result day. Expect 200 (published) or 404 (not yet) — never 5xx — and low latency.
+url: "{{resultsUrl}}/results/{{loadNo}}?dob={{loadDob}}"
+method: GET
+queryParams:
+  dob: "{{loadDob}}"
+auth:
+  type: noauth
+scripts:
+  - type: beforeRequest
+    code: |-
+      const pool = JSON.parse(pm.collectionVariables.get("loadPool") || "[]");
+      const p = pool[Math.floor(Math.random() * pool.length)] || {};
+      pm.variables.set("loadNo", p.no);
+      pm.variables.set("loadDob", p.dob);
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("no server error", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+      pm.test("under 300 ms", () => pm.expect(pm.response.responseTime).to.be.below(300));
+    language: text/javascript
+order: 2000

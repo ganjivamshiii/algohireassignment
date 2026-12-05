@@ -1,0 +1,12 @@
+{
+  "name": "@ph/payment-gateway",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

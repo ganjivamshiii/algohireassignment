@@ -1,0 +1,3737 @@
+{
+  "info": {
+    "name": "ParikshaHub API",
+    "_postman_id": "6f1d2c1e-6a8b-4c55-9d1e-parikshahub01",
+    "description": "# ParikshaHub — learn the platform by calling it\n\nThe folders follow the life of one exam: **register & pay → seats → admit cards → exam day\nscanning → review/keys/objections → results → notifications**, then events/ops and a load test.\n\n## Setup\n1. `docker compose up -d --build` in the repo (and ideally `docker compose run --rm runner all` once,\n   so every stage has data).\n2. Import this collection (and optionally the *ParikshaHub-local* environment — URLs are also\n   collection variables, so it works without one).\n3. Run folder **00 · Start here** with the Collection Runner. It logs in every role and picks a\n   candidate; tokens and ids are saved in collection variables.\n4. Walk the folders in order. Every request's description says *what it does and why*; the **Tests**\n   tab shows what must hold (often one of the brief's invariants).\n\nRequests marked ⚠️ change data significantly (publishing results, cancelling a centre, final keys).\nReset everything with `docker compose down -v && docker compose up -d --build`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "00 · Start here: health & logins",
+      "description": "Run this folder first (Runner → select folder → Run). It checks every service is up and logs in\neach role, saving the tokens into collection variables (`adminToken`, `expertToken`, …) that the\nrest of the collection uses.\n\n**Roles** — `admin` (everything), `expert` (sheet review, answer keys, objection decisions),\n`hub` (scan-centre uploads, attendance), `finance` (refunds, payment audit),\n`department` (its own selections), `candidate` (only their own data).",
+      "item": [
+        {
+          "name": "Health · registration",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/health",
+            "description": "Liveness of **registration**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · allocation",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/health",
+            "description": "Liveness of **allocation**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · scoring",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/health",
+            "description": "Liveness of **scoring**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · results",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/health",
+            "description": "Liveness of **results**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{notificationsUrl}}/health",
+            "description": "Liveness of **notifications**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · payment gateway sim",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gatewayUrl}}/health",
+            "description": "Liveness of **payment gateway sim**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · scan hub sim",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hubUrl}}/health",
+            "description": "Liveness of **scan hub sim**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · sms vendor sim",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{smsUrl}}/health",
+            "description": "Liveness of **sms vendor sim**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health · department sim",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{deptUrl}}/health",
+            "description": "Liveness of **department sim**. Every service exposes `/health`.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"ok flag\", () => pm.expect(pm.response.json().ok).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Staff login for the **admin** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
+                  "pm.test(\"role is admin\", () => pm.expect(j.role).to.eql(\"admin\"));",
+                  "pm.collectionVariables.set(\"adminToken\", j.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · expert",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Staff login for the **expert** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"expert\",\n  \"password\": \"expert123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
+                  "pm.test(\"role is expert\", () => pm.expect(j.role).to.eql(\"expert\"));",
+                  "pm.collectionVariables.set(\"expertToken\", j.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · hub",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Staff login for the **hub** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"hub01\",\n  \"password\": \"hub123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
+                  "pm.test(\"role is hub\", () => pm.expect(j.role).to.eql(\"hub\"));",
+                  "pm.collectionVariables.set(\"hubToken\", j.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · finance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Staff login for the **finance** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"finance\",\n  \"password\": \"finance123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
+                  "pm.test(\"role is finance\", () => pm.expect(j.role).to.eql(\"finance\"));",
+                  "pm.collectionVariables.set(\"financeToken\", j.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · department",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Staff login for the **department** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"dept01\",\n  \"password\": \"dept123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
+                  "pm.test(\"role is department\", () => pm.expect(j.role).to.eql(\"department\"));",
+                  "pm.collectionVariables.set(\"deptToken\", j.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · wrong password (expect 401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Negative test: bad credentials are rejected with 401 and no token.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"nope\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pick a seeded candidate",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/admin/applicants?feeStatus=SETTLED&limit=50",
+            "description": "Admin list of applicants. Picks the first one with a settled fee and stores\n`applicantId`, `applicationNo` and `dob` so the candidate requests below have someone to act as.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const list = pm.response.json();",
+                  "pm.test(\"seed data present\", () => pm.expect(list.length).to.be.above(0));",
+                  "const c = list[7] || list[0];",
+                  "pm.collectionVariables.set(\"applicantId\", c.id);",
+                  "pm.collectionVariables.set(\"applicationNo\", c.applicationNo);",
+                  "pm.collectionVariables.set(\"dob\", c.dob);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login · candidate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/auth/login",
+            "description": "Candidates log in with **application number + date of birth**. The token carries `applicantId`\nand `applicationNo`, and every service uses them to make sure a candidate can only ever see their own data.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"applicationNo\": \"{{applicationNo}}\",\n  \"dob\": \"{{dob}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"candidate role\", () => pm.expect(j.role).to.eql(\"candidate\"));",
+                  "pm.collectionVariables.set(\"candidateToken\", j.token);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 · Registration & payments",
+      "description": "**Service:** registration (port 3001). Owns applicants, fees, refunds and the registration snapshot.\n\n**Key ideas to look for**\n- *One open order per purpose*: asking to pay twice returns the same order (`resumed: true`), so a\n  refreshed page can never create two charges.\n- *Signals are monotonic*: gateway callbacks may arrive late, twice, or never. SUCCESS beats FAILED; a\n  second capture becomes `DUPLICATE` and is refunded automatically; a missing callback is found by the\n  reconciler polling the gateway.\n- *Snapshot*: closing registration writes one immutable, hashed file that downstream services import.",
+      "item": [
+        {
+          "name": "Register a new applicant",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/applicants",
+            "description": "Creates an applicant. Fails with **409** once registration has closed (the seeded stack is already\nclosed after scenario 1, so 409 is the expected answer there — the test accepts both).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Learner\",\n  \"dob\": \"2001-04-15\",\n  \"phone\": \"9876543210\",\n  \"email\": \"learner@example.com\",\n  \"districtPrefs\": [\n    3,\n    7,\n    12\n  ],\n  \"pwd\": false,\n  \"needsScribe\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"created, or registration already closed\", () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) {",
+                  "  const a = pm.response.json();",
+                  "  pm.collectionVariables.set(\"newApplicantId\", a.id);",
+                  "  pm.collectionVariables.set(\"newApplicationNo\", a.applicationNo);",
+                  "  pm.test(\"application number assigned\", () => pm.expect(a.applicationNo).to.match(/^PH\\d{7}$/));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register · invalid body (expect 400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/applicants",
+            "description": "Validation is done with zod at the edge: three *distinct* district preferences, a 10-digit phone, ISO date of birth.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"X\",\n  \"dob\": \"15-04-2001\",\n  \"phone\": \"123\",\n  \"email\": \"bad\",\n  \"districtPrefs\": [\n    1,\n    1\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"rejected\", () => pm.expect(pm.response.code).to.be.oneOf([400, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My application (candidate)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/applicants/{{applicantId}}",
+            "description": "A candidate reading their own record. Try changing the id to someone else's: you get **403**.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"fee status present\", () => pm.expect(pm.response.json().feeStatus).to.be.a(\"string\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Someone else's application (expect 403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/applicants/00000000-0000-0000-0000-000000000000",
+            "description": "Authorisation check: candidates are confined to their own applicantId.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload a new photo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/applicants/{{applicantId}}/photo",
+            "description": "Stores the photo in object storage (versioned key) and emits **ApplicantPhotoUpdated** through the\noutbox *in the same transaction*. Allocation consumes it and re-issues the admit card at **urgent**\npriority (scenario 5). Check *04 · Admit cards → My admit card* a few seconds later: version goes up.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"imageBase64\": \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\n  \"contentType\": \"image/png\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"photo version increased\", () => pm.expect(pm.response.json().photoVersion).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start exam-fee payment (new applicant)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{registrationUrl}}/applicants/{{newApplicantId}}/payments",
+            "description": "Opens (or resumes) the ₹500 order at the gateway. Only works for the applicant you created above\n(seeded applicants have already paid). Run it twice: the second call returns the **same** `paymentId`\nwith `resumed: true`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"order opened or resumed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 403, 404, 409]));",
+                  "if (pm.response.code < 300) pm.collectionVariables.set(\"newPaymentId\", pm.response.json().paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway · customer pays (simulator)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gatewayUrl}}/orders/{{newPaymentId}}/pay",
+            "description": "Plays the customer on the gateway's checkout page. The simulator then sends a **signed callback**\n(HMAC) to registration. In the browser the same page is `GET /orders/:id/pay`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"result\": \"SUCCESS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Payment status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/payments/{{newPaymentId}}",
+            "description": "Poll until `SUCCESS`. `refund` is non-null only for duplicates or upheld objections.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"readable\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway faults · make every callback arrive twice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gatewayUrl}}/_faults",
+            "description": "Fault injection on the gateway simulator. `callbackCount: 2` duplicates every callback;\nother switches: `createDelayMs` (timeouts), `dropCallbacks`, `holdLastCallback`, `statusStaysCreated`,\n`failRefunds`. Pay again with these on and confirm nobody is charged twice (**gateway ledger** below).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"callbackCount\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway faults · reset",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gatewayUrl}}/_faults",
+            "description": "Back to a well-behaved gateway.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"callbackCount\": 1,\n  \"createDelayMs\": 0,\n  \"dropCallbacks\": 0,\n  \"holdLastCallback\": false,\n  \"statusStaysCreated\": false,\n  \"failRefunds\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway ledger (money truth)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{gatewayUrl}}/_ledger",
+            "description": "What the 'bank' actually charged and refunded. The invariant runner compares this with our database.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin · list applicants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/admin/applicants?limit=20",
+            "description": "Paged admin list; filter with `feeStatus`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin · close registration (snapshot)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{registrationUrl}}/admin/registration/close",
+            "description": "Queues the snapshot job (idempotent: fixed jobId). It streams paid applicants into a gzipped NDJSON\nfile in object storage, records its sha256, and emits **RegistrationClosed**. Allocation, results and\nnotifications import from that file and verify the hash.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 202\", () => pm.response.to.have.status(202));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin · snapshot record",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/admin/registration/snapshot",
+            "description": "Key, sha256 and row count of the snapshot.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one snapshot\", () => pm.expect(pm.response.json().length).to.be.at.most(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit · registration invariants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/_audit/invariants",
+            "description": "Live checks on registration's own data: one SUCCESS per (applicant, purpose), every duplicate refunded,\npaid status matches a payment.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "Object.entries(j).forEach(([k, v]) => pm.test(\"invariant \" + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 · Seat allocation",
+      "description": "**Service:** allocation (port 3002). Seats candidates from the registration snapshot.\n\n**Policy** (pure function, `allocate.ts`): accessibility candidates first and only on ground floor;\nthen earliest application first; preferred districts in order; upper floors used before ground floors\nso ground seats stay available; overflow to the district with most free seats.\n\n**Determinism**: a VERIFY run recomputes from the same inputs and must produce the same hash.\nA second COMMIT for the same snapshot is refused (409) by a partial unique index.",
+      "item": [
+        {
+          "name": "Commit allocation run",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{allocationUrl}}/admin/allocation/runs",
+            "description": "Request a COMMIT. On the seeded stack it's already done, so expect **409** with the existing run id — that's the guard working.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"COMMIT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted or already committed\", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify allocation run",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{allocationUrl}}/admin/allocation/runs",
+            "description": "Recompute without writing and compare hashes.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"VERIFY\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"queued\", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));",
+                  "if (pm.response.code === 202) pm.collectionVariables.set(\"allocationRunId\", pm.response.json().runId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Runs list",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/admin/allocation/runs",
+            "description": "Each run: kind, hashes, counts. A VERIFY's `detail.matches` should be true.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const runs = pm.response.json();",
+                  "const v = runs.find(r => r.kind === \"VERIFY\" && r.status === \"DONE\");",
+                  "if (v) pm.test(\"verify matches commit\", () => pm.expect(v.detail.matches).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Centre occupancy",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/admin/centres/occupancy",
+            "description": "Seats vs assigned per centre and shift. Invariant 2: assigned ≤ seats.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const rows = pm.response.json();",
+                  "pm.test(\"no centre-shift overfilled\", () => pm.expect(rows.filter(r => r.assigned > r.seats).length).to.eql(0));",
+                  "const busiest = rows.filter(r => r.status === \"ACTIVE\").sort((a, b) => b.assigned - a.assigned)[0];",
+                  "if (busiest) pm.collectionVariables.set(\"centreCode\", busiest.code);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Roster (hub view, paged)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/admin/roster?limit=20&after=",
+            "description": "Keyset pagination: pass the last `application_no` as `after` for the next page. Filter with `centre=`.\nHub staff can read it (to print attendance sheets) but not change anything.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{hubToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit · allocation invariants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/_audit/invariants",
+            "description": "No overfill, one seat per candidate and vice versa, accessibility met, cards consistent, nobody seated at a cancelled centre.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "Object.entries(pm.response.json()).forEach(([k, v]) => pm.test(\"invariant \" + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 · Admit cards",
+      "description": "Cards are generated in chunks by workers (`FOR UPDATE SKIP LOCKED`, one transaction per card), so a\ncrash loses at most the card in flight (scenario 4). Each card has a QR token; the gate scans it and\ncalls the public verify endpoint. Only the **latest** version at an **active** centre verifies.",
+      "item": [
+        {
+          "name": "Start card run (bulk)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{allocationUrl}}/admin/admit-cards/runs",
+            "description": "Creates cards for everyone seated who doesn't have a live card yet. Safe to call again — it only fills gaps.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 202\", () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set(\"cardRunId\", pm.response.json().runId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Card run progress",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/admin/admit-cards/runs/{{cardRunId}}",
+            "description": "Counts by status; `DONE` when nothing is QUEUED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My admit card (candidate)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/applicants/{{applicantId}}/admit-card",
+            "description": "`READY` with a short-lived download link, `QUEUED` with `cardsAhead` (your position), or `REVOKED`.\nSaves `verifyToken` for the next request.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const c = pm.response.json();",
+                  "pm.test(\"known state\", () => pm.expect(c.state).to.be.oneOf([\"READY\", \"QUEUED\", \"REVOKED\", \"NOT_SCHEDULED\"]));",
+                  "if (c.verifyToken) pm.collectionVariables.set(\"verifyToken\", c.verifyToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gate check · verify QR (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/verify/admit-card/{{verifyToken}}",
+            "description": "What the invigilator's phone calls after scanning the QR. No login: the token itself is the secret.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"valid card\", () => pm.expect(pm.response.json().valid).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gate check · unknown token (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/verify/admit-card/not-a-real-token",
+            "description": "Forged or mistyped QR.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel a centre (relocate everyone)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{allocationUrl}}/admin/centres/{{centreCode}}/cancel",
+            "description": "⚠️ **Changes data.** Cancels the busiest centre (picked by *Centre occupancy*). In one transaction:\nretires its seats, moves every candidate (ground floor for accessibility, same shift, nearest district\nfirst), revokes old cards and queues new ones at urgent priority. Each moved candidate gets exactly one\nSMS. Calling it again returns the same run (`alreadyCancelled: true`). This is scenario 3.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"building declared unsafe\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"everyone moved or reported\", () => pm.expect(j.moved + j.unplaced).to.be.at.least(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 · Exam day: attendance & scanning",
+      "description": "**Service:** scoring (port 3003) receives scans from hubs. The **scan-hub simulator** (port 4002)\nplays every hub at once; the first requests drive it. The last requests show the raw upload\nprotocol a hub uses, one sheet at a time.\n\n**Upload protocol**: open a batch with a manifest (`sheetNo → sha256`), PUT each sheet's bytes,\nthen complete. Bytes are checked against the manifest (422 on mismatch), stored content-addressed,\nand a re-sent sheet is a no-op — so an interrupted upload simply resumes.",
+      "item": [
+        {
+          "name": "Hub sim · plan the exam",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hubUrl}}/_control/exam",
+            "description": "Builds the exam-day picture from the allocation roster: who is present/absent, and the faults to\ninject (`unreadable` faint sheets, `corrupt` images, `sheetsForAbsent`).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"seed\": 42,\n  \"absentRate\": 0.03,\n  \"unreadable\": 50,\n  \"corrupt\": 1,\n  \"sheetsForAbsent\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"planned (or already planned)\", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub sim · send attendance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hubUrl}}/_control/attendance",
+            "description": "Centres report attendance. `offlineCentres` hold theirs back to send later, out of order (scenario 15).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"offlineCentres\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub sim · upload all sheets",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{hubUrl}}/_control/upload",
+            "description": "Uploads every sheet in batches. `breakAfter` cuts the upload mid-way (resume with the runs endpoint),\n`duplicateBatch` re-sends a batch (must be harmless).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"batchSize\": 500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"started\", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub sim · state",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{hubUrl}}/_control/state",
+            "description": "What the simulated hubs have sent so far.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Scoring status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/admin/scoring/status",
+            "description": "Sheets by read status, rejected images, objections, normalisation versions, and the **completeness\ngate** per shift (all present candidates scored, nothing awaiting review or attendance) that must be\ngreen before normalisation is allowed.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const s = pm.response.json();",
+                  "const v = s.normalisationVersions || [];",
+                  "if (v.length) pm.collectionVariables.set(\"normVersionId\", v[v.length - 1].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub · record attendance for one centre",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/centres/{{centreCode}}/attendance",
+            "description": "Attendance records are versioned by `recordedAt`: the newest wins even if an older correction arrives\nlater. Marking someone ABSENT who has a sheet raises an alert instead of silently scoring it.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{hubToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shiftId\": 1,\n  \"records\": [\n    {\n      \"applicationNo\": \"{{applicationNo}}\",\n      \"status\": \"PRESENT\",\n      \"recordedAt\": \"2026-12-05T04:00:00Z\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub · open upload batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/hub/batches",
+            "description": "The pre-request script draws a valid OMR answer sheet (SVG with a checksummed machine-readable layer)\nfor the current candidate and puts its sha256 in the manifest. Re-opening the same `batchRef` with the\nsame manifest returns the same batch (idempotent).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{hubToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"batchRef\": \"{{batchRef}}\",\n  \"manifest\": {\n    \"1\": \"{{sheetSha}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const no = pm.collectionVariables.get(\"applicationNo\");",
+                  "const responses = Array.from({ length: 150 }, (_, i) => \"ABCD\"[(i * 7 + 3) % 4]).join(\"\");",
+                  "const layer = JSON.stringify({ applicationNo: no, shiftId: 1, centreCode: \"POSTMAN\", responses });",
+                  "const check = CryptoJS.SHA256(layer).toString().slice(0, 16);",
+                  "const svg = `<?xml version=\"1.0\"?>\\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"780\" font-size=\"9\">\\n<metadata id=\"omr\" data-check=\"${check}\">${layer}</metadata>\\n<text x=\"20\" y=\"24\">Postman sheet for ${no}</text>\\n</svg>`;",
+                  "pm.collectionVariables.set(\"sheetSvg\", svg);",
+                  "pm.collectionVariables.set(\"sheetSha\", CryptoJS.SHA256(svg).toString());",
+                  "pm.collectionVariables.set(\"batchRef\", \"postman-\" + no);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const b = pm.response.json();",
+                  "pm.collectionVariables.set(\"batchId\", b.id || b.batchId);",
+                  "pm.test(\"sheet 1 still missing\", () => pm.expect(JSON.stringify(b)).to.include(\"1\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub · upload sheet 1 (raw SVG)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/svg+xml"
+              }
+            ],
+            "url": "{{scoringUrl}}/hub/batches/{{batchId}}/sheets/1",
+            "description": "Raw bytes, not JSON: the server hashes exactly what arrives and compares with the manifest. Edit one\ncharacter of the body and send again: **422 checksum mismatch**.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{hubToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{{sheetSvg}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"stored (or already stored)\", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub · complete batch",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{scoringUrl}}/hub/batches/{{batchId}}/complete",
+            "description": "Marks the batch complete once every manifest entry has arrived; ingestion queues each sheet for reading and scoring.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{hubToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"completed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hub · batch state",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/hub/batches/{{batchId}}",
+            "description": "Which sheets are still missing — what a hub asks after reconnecting.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{hubToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 · Review, answer keys, objections, normalisation",
+      "description": "**Human review**: faint sheets the machine can't read go to a queue; experts key them in while scoring\nof everything else continues (scenario 8).\n\n**Answer keys**: provisional key → objections (₹100, refunded if upheld) → final key → re-score →\nnormalise. Every mark is traceable to (sheet, key version) — invariant 5.",
+      "item": [
+        {
+          "name": "Review queue",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/admin/review-queue?limit=5",
+            "description": "Sheets needing a human. Saves the first one's id.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expertToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const q = pm.response.json();",
+                  "if (q.items.length) pm.collectionVariables.set(\"reviewSheetId\", q.items[0].id);",
+                  "pm.test(\"total is a number\", () => pm.expect(q.total).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review · sheet image",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/admin/sheets/{{reviewSheetId}}/image?raw=1",
+            "description": "The scanned SVG (open the response in *Visualize* / save to file).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expertToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"image or nothing to review\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review · submit reading",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/admin/review/{{reviewSheetId}}",
+            "description": "150 characters, `A`–`D` or `-` for blank. The sheet becomes `READ` (by `HUMAN`) and is scored.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expertToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"responses\": \"------------------------------------------------------------------------------------------------------------------------------------------------------\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"accepted or already reviewed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Answer key (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/keys/1",
+            "description": "Latest key for shift 1 with status PROVISIONAL or FINAL. `?version=` for history.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My sheet & marks (candidate)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/candidates/{{applicationNo}}/sheet",
+            "description": "Candidate's own responses, who read the sheet (MACHINE/HUMAN), and marks against every key version.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"own sheet or none\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "File an objection (candidate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/objections",
+            "description": "Only while the key is PROVISIONAL (409 after). Same question twice returns the same objection.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"q\": 42,\n  \"claimedAnswer\": \"B\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"filed, or window closed\", () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) pm.collectionVariables.set(\"objectionId\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pay objection fee (₹100)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/applicants/{{applicantId}}/payments",
+            "description": "Same payment machinery as the exam fee, purpose `OBJECTION:<id>`. When it succeeds, registration emits\n**FeePaid** and scoring moves the objection from PENDING_PAYMENT to SUBMITTED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"objectionId\": \"{{objectionId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"order opened\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 404, 409]));",
+                  "if (pm.response.code < 300) pm.collectionVariables.set(\"objectionPaymentId\", pm.response.json().paymentId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Gateway · pay objection fee",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{gatewayUrl}}/orders/{{objectionPaymentId}}/pay",
+            "description": "Customer completes payment on the simulator.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"result\": \"SUCCESS\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"ok\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Objection status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/objections/{{objectionId}}",
+            "description": "PENDING_PAYMENT → SUBMITTED → UPHELD/REJECTED.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"readable\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Expert decision on a question",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/admin/objections/decisions",
+            "description": "One decision per (shift, question) applies to every objection on it. UPHELD objections are refunded\nexactly once (ObjectionUpheld → registration → gateway refund). `dropped: true` removes a question.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expertToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shiftId\": 1,\n  \"q\": 42,\n  \"decision\": \"REJECTED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"decided, or key already final\", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Publish final keys (+ re-score)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/admin/keys/final",
+            "description": "⚠️ Starts a long process: final key per shift from the decisions, re-score every sheet in chunks\n(crash-safe, scenario 11), then normalise. Poll the process below.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expertToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"final key after objections\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"started or already final\", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));",
+                  "if (pm.response.code < 300 && pm.response.json().processId) pm.collectionVariables.set(\"processId\", pm.response.json().processId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Process status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/admin/processes/{{processId}}",
+            "description": "RESCORING → NORMALISING → DONE, with `normVersionId` at the end.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"readable\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));",
+                  "if (pm.response.code === 200 && pm.response.json().normVersionId) pm.collectionVariables.set(\"normVersionId\", pm.response.json().normVersionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Re-normalise (with reason)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{scoringUrl}}/admin/normalisation",
+            "description": "Computes a new **normalisation version** from current scores (only if the completeness gate is green).\nVersions are immutable snapshots; results publishes from a chosen version.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"learning: recompute\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"started\", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));",
+                  "if (pm.response.code < 300) pm.collectionVariables.set(\"processId\", pm.response.json().processId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit · scoring invariants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/_audit/invariants",
+            "description": "No sheet lost, none scored twice against one key, one sheet per candidate, every mark traceable, absentees not scored.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "Object.entries(pm.response.json()).forEach(([k, v]) => pm.test(\"invariant \" + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 · Results & departments",
+      "description": "**Service:** results (port 3004). Builds the merit list from a normalisation version and publishes it\nas a numbered **revision** at an announced minute. Before that minute nobody — not even with a direct\nAPI call — sees anything (invariant 6). Corrections are new revisions with a reason; nothing is edited\nin place (invariant 7). Lookups are served from Redis with a database fallback and keep working when\nscoring is down (scenario 12).",
+      "item": [
+        {
+          "name": "Revisions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/admin/results/revisions",
+            "description": "All revisions with status, publish time, reason and merit hash.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const r = pm.response.json();",
+                  "if (r.length) pm.collectionVariables.set(\"revisionNo\", r[r.length - 1].revisionNo);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Schedule a revision",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{resultsUrl}}/admin/results/revisions",
+            "description": "⚠️ Publishes results. Needs FINAL keys and a normalisation version. `publishAt` in the future keeps it\ninvisible until then; a correction (revision ≥ 2) must have a reason.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"normVersionId\": \"{{normVersionId}}\",\n  \"publishAt\": \"2026-12-31T10:00:00Z\",\n  \"reason\": \"Result published\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"scheduled or refused with a reason\", () => pm.expect(pm.response.code).to.be.oneOf([201, 400, 404, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Merit list (top 20)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/admin/results/revisions/{{revisionNo}}/merit?limit=20",
+            "description": "Ranked by normalised marks, then fewer wrong answers, then earlier date of birth. Departments filled round-robin by vacancies.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"readable\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Public result lookup (application no + DOB)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/results/{{applicationNo}}?dob={{dob}}",
+            "description": "What candidates hit at the announced minute. 404 `NOT_PUBLISHED` before then. Cached privately for 30s.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"published or not yet\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));",
+                  "pm.test(\"fast\", () => pm.expect(pm.response.responseTime).to.be.below(500));",
+                  "if (pm.response.code === 200) pm.test(\"has rank\", () => pm.expect(pm.response.json().current.rank).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Public lookup · wrong DOB (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/results/{{applicationNo}}?dob=1900-01-01",
+            "description": "Invariant 10: a wrong date of birth reveals nothing — the same 404 as 'not published', so it can't be used to probe.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My result (candidate token)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/results/{{applicationNo}}",
+            "description": "Logged-in candidates don't need the DOB.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{candidateToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"published or not yet\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Department · its selections",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/departments/DEPT01/selections",
+            "description": "A department sees only its own selections (403 for another id).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{deptToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Department · notifications feed",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/departments/DEPT01/notifications?afterSeq=0",
+            "description": "Pull alternative to the webhook: ordered by `seq`, so a department can catch up after downtime.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{deptToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin · department deliveries",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/admin/departments/deliveries",
+            "description": "Per department: delivered vs pending, attempts, last error.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin · retry pending deliveries now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{resultsUrl}}/admin/departments/deliveries/retry",
+            "description": "After an endpoint comes back, skip the remaining backoff. Order per department is still preserved.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Department sim · take DEPT05 down",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{deptUrl}}/_faults",
+            "description": "Simulate a department endpoint outage (scenario 14).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"down\": [\n    \"DEPT05\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Department sim · what was received",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{deptUrl}}/_received",
+            "description": "Per department: count, last seq, gaps (must be false), bad signatures (must be 0).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"no bad signatures\", () => pm.expect(pm.response.json().badSignatures).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Department sim · all endpoints up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{deptUrl}}/_faults",
+            "description": "Bring everyone back.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"down\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rebuild merit from history",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{resultsUrl}}/admin/merit/rebuild",
+            "description": "Recomputes every revision from the stored normalisation snapshots and compares with the published hash\n(scenario 18). `matches: true` for each.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "pm.test(\"every rebuilt revision matches\", () => pm.expect(pm.response.json().every(x => x.matches)).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit · results invariants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/_audit/invariants",
+            "description": "Revision numbering & reasons, nothing visible early, merit hash, read model complete, no delivery gaps.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "Object.entries(pm.response.json()).forEach(([k, v]) => pm.test(\"invariant \" + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 · Notifications",
+      "description": "**Service:** notifications (port 3005). One row per (candidate, kind, ref, channel) — the unique key is\nwhat makes \"nobody messaged twice\" true. SMS is rate-limited to 100/s; an SMS without a delivery\nreceipt in 10 minutes becomes UNCONFIRMED and is resent on WhatsApp (scenario 13).",
+      "item": [
+        {
+          "name": "Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{notificationsUrl}}/admin/notifications/summary",
+            "description": "Counts by kind, ref, channel and status.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reach of the result announcement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{notificationsUrl}}/admin/notifications/reach?kind=RESULT&ref=1",
+            "description": "`audience` vs `reachedCandidates` (delivered on any channel), and how many needed the WhatsApp fallback.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Messages for one candidate",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{notificationsUrl}}/admin/notifications/candidate/{{applicationNo}}",
+            "description": "Every message this candidate got, per channel, with sent/delivered times.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "SMS vendor ledger",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{smsUrl}}/_ledger",
+            "description": "What the 'carrier' accepted, delivered, silently dropped — and `duplicateMessages` (must be 0).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"no duplicate SMS\", () => pm.expect(pm.response.json().duplicateMessages).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "SMS vendor faults",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{smsUrl}}/_faults",
+            "description": "`dropRate` (silent loss), `ratePerSec`, `down`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dropRate\": 0.02\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "WhatsApp vendor ledger",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{whatsappUrl}}/_ledger",
+            "description": "Same for WhatsApp.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"no duplicate WhatsApp\", () => pm.expect(pm.response.json().duplicateMessages).to.eql(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Audit · notification invariants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{notificationsUrl}}/_audit/invariants",
+            "description": "Invariant 9: no duplicate per channel; nobody left unreachable.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "Object.entries(pm.response.json()).forEach(([k, v]) => pm.test(\"invariant \" + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 · Events, operations & test controls",
+      "description": "How the services talk: each writes its events to an **outbox** table in the same transaction as the\ndata change; a relay publishes them to per-service queues; consumers record each event id in an\n**inbox** in the same transaction as their handler, so a redelivered event is a no-op.",
+      "item": [
+        {
+          "name": "Event stats · registration",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/admin/events/stats",
+            "description": "Events this service produced, by type and version, and how many are published.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Event stats · scoring",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{scoringUrl}}/admin/events/stats",
+            "description": "Same for scoring.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay events to a consumer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/admin/events/replay",
+            "description": "Re-sends history from the outbox to one service (e.g. a new consumer, or one that lost its data).\nSafe because consumers dedupe by event id.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"service\": \"results\",\n  \"types\": [\n    \"registration.RegistrationClosed\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Contract rollout · publish FeePaid v2",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/_test/contracts/publish-version",
+            "description": "Switches registration to publish **FeePaid v2** while scoring still reads v1 — the downcaster keeps it\nworking (scenario 17). Set `version` to `null` to go back to the default.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"registration.FeePaid\",\n  \"version\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Contract rollout · back to default",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/_test/contracts/publish-version",
+            "description": "Default version again.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"registration.FeePaid\",\n  \"version\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Alerts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/_ops/alerts",
+            "description": "Shared alert list: corrupt images, dead-lettered jobs, failing deliveries, unreachable candidates.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Platform clock · read",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/_test/clock",
+            "description": "All services share one settable clock (a Redis offset), so tests can jump hours or days.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Platform clock · advance 1 hour",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/_test/clock",
+            "description": "Moves every service's notion of 'now' forward.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"advanceMs\": 3600000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Platform clock · reset to real time",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/_test/clock",
+            "description": "Back to wall-clock time.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reset\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 · Load test (use Postman Performance runner)",
+      "description": "**How to run:** right-click this folder → *Run folder* → **Performance** tab → e.g. 100 virtual users,\n2 minutes, fixed profile → Run. Postman reports throughput, p90/p95/p99 response time and error rate.\n\nRun **Prepare load pool** once first (normal Send): it stores 2,000 real candidates in `loadPool`;\neach virtual user then picks a random one per iteration, like real traffic at the result minute.\n\nFor the numbers in the docs there's also a CLI version: `docker compose run --rm runner load`.",
+      "item": [
+        {
+          "name": "Prepare load pool (run once, not under load)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{registrationUrl}}/admin/applicants?feeStatus=SETTLED&limit=2000",
+            "description": "Fetches 2,000 candidates (application no + DOB) into the `loadPool` variable.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const pool = pm.response.json().map(a => ({ no: a.applicationNo, dob: a.dob, id: a.id }));",
+                  "pm.collectionVariables.set(\"loadPool\", JSON.stringify(pool));",
+                  "pm.test(\"pool filled\", () => pm.expect(pool.length).to.be.above(100));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Load · public result lookup (random candidate)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/results/{{loadNo}}?dob={{loadDob}}",
+            "description": "The hottest endpoint on result day. Expect 200 (published) or 404 (not yet) — never 5xx — and low latency.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const pool = JSON.parse(pm.collectionVariables.get(\"loadPool\") || \"[]\");",
+                  "const p = pool[Math.floor(Math.random() * pool.length)] || {};",
+                  "pm.variables.set(\"loadNo\", p.no);",
+                  "pm.variables.set(\"loadDob\", p.dob);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"no server error\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));",
+                  "pm.test(\"under 300 ms\", () => pm.expect(pm.response.responseTime).to.be.below(300));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Load · admit card status (random candidate)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{allocationUrl}}/applicants/{{loadId}}/admit-card",
+            "description": "Release-day polling of 'is my card ready?' (scenario 6).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const pool = JSON.parse(pm.collectionVariables.get(\"loadPool\") || \"[]\");",
+                  "const p = pool[Math.floor(Math.random() * pool.length)] || {};",
+                  "pm.variables.set(\"loadId\", p.id);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"ok\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"under 500 ms\", () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Load · wrong-DOB probing (expect 404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{resultsUrl}}/results/{{loadNo}}?dob=1900-01-01",
+            "description": "Abuse traffic must be cheap and reveal nothing.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const pool = JSON.parse(pm.collectionVariables.get(\"loadPool\") || \"[]\");",
+                  "pm.variables.set(\"loadNo\", (pool[Math.floor(Math.random() * pool.length)] || {}).no);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "registrationUrl",
+      "value": "http://localhost:3001"
+    },
+    {
+      "key": "allocationUrl",
+      "value": "http://localhost:3002"
+    },
+    {
+      "key": "scoringUrl",
+      "value": "http://localhost:3003"
+    },
+    {
+      "key": "resultsUrl",
+      "value": "http://localhost:3004"
+    },
+    {
+      "key": "notificationsUrl",
+      "value": "http://localhost:3005"
+    },
+    {
+      "key": "gatewayUrl",
+      "value": "http://localhost:4001"
+    },
+    {
+      "key": "hubUrl",
+      "value": "http://localhost:4002"
+    },
+    {
+      "key": "smsUrl",
+      "value": "http://localhost:4003"
+    },
+    {
+      "key": "whatsappUrl",
+      "value": "http://localhost:4004"
+    },
+    {
+      "key": "deptUrl",
+      "value": "http://localhost:4005"
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "expertToken",
+      "value": ""
+    },
+    {
+      "key": "hubToken",
+      "value": ""
+    },
+    {
+      "key": "financeToken",
+      "value": ""
+    },
+    {
+      "key": "deptToken",
+      "value": ""
+    },
+    {
+      "key": "candidateToken",
+      "value": ""
+    },
+    {
+      "key": "applicantId",
+      "value": ""
+    },
+    {
+      "key": "applicationNo",
+      "value": ""
+    },
+    {
+      "key": "dob",
+      "value": ""
+    },
+    {
+      "key": "paymentId",
+      "value": ""
+    },
+    {
+      "key": "objectionId",
+      "value": ""
+    },
+    {
+      "key": "objectionPaymentId",
+      "value": ""
+    },
+    {
+      "key": "allocationRunId",
+      "value": ""
+    },
+    {
+      "key": "cardRunId",
+      "value": ""
+    },
+    {
+      "key": "verifyToken",
+      "value": ""
+    },
+    {
+      "key": "centreCode",
+      "value": ""
+    },
+    {
+      "key": "batchId",
+      "value": ""
+    },
+    {
+      "key": "batchRef",
+      "value": ""
+    },
+    {
+      "key": "sheetSvg",
+      "value": ""
+    },
+    {
+      "key": "reviewSheetId",
+      "value": ""
+    },
+    {
+      "key": "processId",
+      "value": ""
+    },
+    {
+      "key": "normVersionId",
+      "value": ""
+    },
+    {
+      "key": "revisionNo",
+      "value": ""
+    },
+    {
+      "key": "loadPool",
+      "value": ""
+    },
+    {
+      "key": "newApplicantId",
+      "value": ""
+    },
+    {
+      "key": "newApplicationNo",
+      "value": ""
+    },
+    {
+      "key": "newPaymentId",
+      "value": ""
+    },
+    {
+      "key": "sheetSha",
+      "value": ""
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+$kind: http-request
+description: No overfill, one seat per candidate and vice versa, accessibility met, cards consistent, nobody seated at a cancelled centre.
+url: "{{allocationUrl}}/_audit/invariants"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status 200", () => pm.response.to.have.status(200));
+      Object.entries(pm.response.json()).forEach(([k, v]) => pm.test("invariant " + k, () => pm.expect(v.ok, JSON.stringify(v.violations)).to.eql(true)));
+    language: text/javascript
+order: 6000

@@ -1,0 +1,24 @@
+$kind: http-request
+description: Back to a well-behaved gateway.
+url: "{{gatewayUrl}}/_faults"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "callbackCount": 1,
+      "createDelayMs": 0,
+      "dropCallbacks": 0,
+      "holdLastCallback": false,
+      "statusStaysCreated": false,
+      "failRefunds": 0
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 10000

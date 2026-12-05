@@ -1,0 +1,11 @@
+$kind: http-request
+description: "Shared alert list: corrupt images, dead-lettered jobs, failing deliveries, unreachable candidates."
+url: "{{registrationUrl}}/_ops/alerts"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 6000

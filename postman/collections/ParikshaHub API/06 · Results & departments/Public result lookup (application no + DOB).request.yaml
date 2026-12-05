@@ -1,0 +1,16 @@
+$kind: http-request
+description: What candidates hit at the announced minute. 404 `NOT_PUBLISHED` before then. Cached privately for 30s.
+url: "{{resultsUrl}}/results/{{applicationNo}}?dob={{dob}}"
+method: GET
+queryParams:
+  dob: "{{dob}}"
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("published or not yet", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+      pm.test("fast", () => pm.expect(pm.response.responseTime).to.be.below(500));
+      if (pm.response.code === 200) pm.test("has rank", () => pm.expect(pm.response.json().current.rank).to.be.a("number"));
+    language: text/javascript
+order: 4000

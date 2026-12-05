@@ -1,0 +1,10 @@
+$kind: collection
+description: |-
+  **How to run:** right-click this folder → *Run folder* → **Performance** tab → e.g. 100 virtual users,
+  2 minutes, fixed profile → Run. Postman reports throughput, p90/p95/p99 response time and error rate.
+
+  Run **Prepare load pool** once first (normal Send): it stores 2,000 real candidates in `loadPool`;
+  each virtual user then picks a random one per iteration, like real traffic at the result minute.
+
+  For the numbers in the docs there's also a CLI version: `docker compose run --rm runner load`.
+order: 10000

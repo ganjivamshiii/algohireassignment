@@ -1,0 +1,13 @@
+$kind: http-request
+description: "What the invigilator's phone calls after scanning the QR. No login: the token itself is the secret."
+url: "{{allocationUrl}}/verify/admit-card/{{verifyToken}}"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+      pm.test("valid card", () => pm.expect(pm.response.json().valid).to.eql(true));
+    language: text/javascript
+order: 4000

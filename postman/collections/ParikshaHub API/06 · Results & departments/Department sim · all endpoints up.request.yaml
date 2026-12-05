@@ -1,0 +1,19 @@
+$kind: http-request
+description: Bring everyone back.
+url: "{{deptUrl}}/_faults"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "down": []
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 13000

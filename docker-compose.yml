@@ -1,0 +1,207 @@
+
+x-node: &node
+  build: .
+  image: parikshahub:dev
+  restart: unless-stopped
+  init: true
+  environment: &env
+    DATABASE_URL: postgres://ph:ph@postgres:5432/parikshahub
+    REDIS_URL: redis://redis:6379
+    S3_ENDPOINT: http://minio:9000
+    S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+    S3_ACCESS_KEY: minioadmin
+    S3_SECRET_KEY: minioadmin
+    S3_BUCKET: parikshahub
+    JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me}
+    ENABLE_TEST_CONTROLS: ${ENABLE_TEST_CONTROLS:-true}
+    GATEWAY_URL: http://payment-gateway:4001
+    GATEWAY_SECRET: gateway-dev-secret
+    PAYMENT_CALLBACK_URL: http://registration-api:3001/payments/callback
+    PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3002}
+    DEPT_SIM_URL: http://department-sim:4005
+  depends_on: &deps
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ph
+      POSTGRES_PASSWORD: ph
+      POSTGRES_DB: parikshahub
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ph -d parikshahub"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *node
+    restart: "no"
+    command: ["sh", "-c", "npm run migrate -w @ph/registration && npm run migrate -w @ph/allocation && npm run migrate -w @ph/scoring && npm run migrate -w @ph/results && npm run migrate -w @ph/notifications"]
+    environment:
+      <<: *env
+      SEED: ${SEED:-42}
+      SEED_APPLICANTS: ${SEED_APPLICANTS:-20000}
+      SEED_CENTRES_PER_DISTRICT: ${SEED_CENTRES_PER_DISTRICT:-3}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  registration-api:
+    <<: *node
+    command: ["npm", "run", "api", "-w", "@ph/registration"]
+    environment: { <<: *env, SERVICE_NAME: registration, PORT: "3001" }
+    ports: ["3001:3001"]
+
+  registration-worker:
+    <<: *node
+    command: ["npm", "run", "worker", "-w", "@ph/registration"]
+    environment: { <<: *env, SERVICE_NAME: registration-worker }
+
+  allocation-api:
+    <<: *node
+    command: ["npm", "run", "api", "-w", "@ph/allocation"]
+    environment: { <<: *env, SERVICE_NAME: allocation, PORT: "3002" }
+    ports: ["3002:3002"]
+
+  allocation-worker:
+    <<: *node
+    command: ["npm", "run", "worker", "-w", "@ph/allocation"]
+    environment: { <<: *env, SERVICE_NAME: allocation-worker, DB_POOL: "20" }
+
+  admitcard-worker:
+    <<: *node
+    command: ["npm", "run", "cards", "-w", "@ph/allocation"]
+    environment: { <<: *env, SERVICE_NAME: admitcard-worker }
+
+  scoring-api:
+    <<: *node
+    command: ["npm", "run", "api", "-w", "@ph/scoring"]
+    environment: { <<: *env, SERVICE_NAME: scoring, PORT: "3003" }
+    ports: ["3003:3003"]
+
+  scan-worker:
+    <<: *node
+    command: ["npm", "run", "scan-worker", "-w", "@ph/scoring"]
+    environment: { <<: *env, SERVICE_NAME: scan-worker }
+
+  scoring-worker:
+    <<: *node
+    command: ["npm", "run", "scoring-worker", "-w", "@ph/scoring"]
+    environment: { <<: *env, SERVICE_NAME: scoring-worker, DB_POOL: "20" }
+
+  scan-hub:
+    <<: *node
+    depends_on: []
+    command: ["npm", "run", "start", "-w", "@ph/scan-hub"]
+    environment: { PORT: "4002", REGISTRATION_URL: http://registration-api:3001, ALLOCATION_URL: http://allocation-api:3002, SCORING_URL: http://scoring-api:3003 }
+    ports: ["4002:4002"]
+
+  results-api:
+    <<: *node
+    command: ["npm", "run", "api", "-w", "@ph/results"]
+    environment: { <<: *env, SERVICE_NAME: results, PORT: "3004", DB_POOL: "20" }
+    ports: ["3004:3004"]
+
+  results-worker:
+    <<: *node
+    command: ["npm", "run", "worker", "-w", "@ph/results"]
+    environment: { <<: *env, SERVICE_NAME: results-worker, DEPT_SIM_URL: http://department-sim:4005 }
+
+  notifications-api:
+    <<: *node
+    command: ["npm", "run", "api", "-w", "@ph/notifications"]
+    environment: { <<: *env, SERVICE_NAME: notifications, PORT: "3005" }
+    ports: ["3005:3005"]
+
+  notifications-worker:
+    <<: *node
+    command: ["npm", "run", "worker", "-w", "@ph/notifications"]
+    environment: { <<: *env, SERVICE_NAME: notifications-worker, SMS_VENDOR_URL: http://sms-vendor:4003, WHATSAPP_VENDOR_URL: http://whatsapp-vendor:4004 }
+
+  sms-vendor:
+    <<: *node
+    depends_on: []
+    command: ["npm", "run", "start", "-w", "@ph/messaging-sim"]
+    environment: { VENDOR: sms, PORT: "4003", DLR_CALLBACK_URL: http://notifications-api:3005/notifications/dlr/sms }
+    ports: ["4003:4003"]
+
+  whatsapp-vendor:
+    <<: *node
+    depends_on: []
+    command: ["npm", "run", "start", "-w", "@ph/messaging-sim"]
+    environment: { VENDOR: whatsapp, PORT: "4004", DLR_CALLBACK_URL: http://notifications-api:3005/notifications/dlr/whatsapp }
+    ports: ["4004:4004"]
+
+  department-sim:
+    <<: *node
+    depends_on: []
+    command: ["npm", "run", "start", "-w", "@ph/department-sim"]
+    environment: { PORT: "4005" }
+    ports: ["4005:4005"]
+
+  payment-gateway:
+    <<: *node
+    depends_on: []
+    command: ["npm", "run", "start", "-w", "@ph/payment-gateway"]
+    environment: { GATEWAY_SECRET: gateway-dev-secret, PORT: "4001", PUBLIC_URL: "${GATEWAY_PUBLIC_URL:-http://localhost:4001}" }
+    ports: ["4001:4001"]
+
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    depends_on: [registration-api, allocation-api, scoring-api, results-api, notifications-api]
+
+  runner:
+    <<: *node
+    restart: "no"
+    profiles: ["tools"]
+    user: root
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    entrypoint: ["npx", "tsx", "scenarios/src/cli.ts"]
+    command: ["list"]
+    environment:
+      <<: *env
+      REGISTRATION_URL: http://registration-api:3001
+      ALLOCATION_URL: http://allocation-api:3002
+      GATEWAY_SIM_URL: http://payment-gateway:4001
+      SCORING_URL: http://scoring-api:3003
+      HUB_SIM_URL: http://scan-hub:4002
+      RESULTS_URL: http://results-api:3004
+      NOTIFICATIONS_URL: http://notifications-api:3005
+      SMS_SIM_URL: http://sms-vendor:4003
+      WHATSAPP_SIM_URL: http://whatsapp-vendor:4004
+      DEPT_SIM_URL: http://department-sim:4005
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:

@@ -1,0 +1,19 @@
+$kind: http-request
+description: Customer completes payment on the simulator.
+url: "{{gatewayUrl}}/orders/{{objectionPaymentId}}/pay"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "result": "SUCCESS"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("ok", () => pm.expect(pm.response.code).to.be.oneOf([200, 404, 409]));
+    language: text/javascript
+order: 8000

@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Uploads every sheet in batches. `breakAfter` cuts the upload mid-way (resume with the runs endpoint),
+  `duplicateBatch` re-sends a batch (must be harmless).
+url: "{{hubUrl}}/_control/upload"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "batchSize": 500
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("started", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));
+    language: text/javascript
+order: 3000

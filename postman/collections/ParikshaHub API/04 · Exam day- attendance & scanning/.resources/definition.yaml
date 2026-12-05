@@ -1,0 +1,11 @@
+$kind: collection
+name: "04 · Exam day: attendance & scanning"
+description: |-
+  **Service:** scoring (port 3003) receives scans from hubs. The **scan-hub simulator** (port 4002)
+  plays every hub at once; the first requests drive it. The last requests show the raw upload
+  protocol a hub uses, one sheet at a time.
+
+  **Upload protocol**: open a batch with a manifest (`sheetNo → sha256`), PUT each sheet's bytes,
+  then complete. Bytes are checked against the manifest (422 on mismatch), stored content-addressed,
+  and a re-sent sheet is a no-op — so an interrupted upload simply resumes.
+order: 5000

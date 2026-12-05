@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Invariant 10: a wrong date of birth reveals nothing — the same 404 as 'not published', so it can't be used to probe."
+url: "{{resultsUrl}}/results/{{applicationNo}}?dob=1900-01-01"
+method: GET
+queryParams:
+  dob: 1900-01-01
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 404", () => pm.response.to.have.status(404));
+    language: text/javascript
+order: 5000

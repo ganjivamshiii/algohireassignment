@@ -1,0 +1,19 @@
+$kind: http-request
+description: "`dropRate` (silent loss), `ratePerSec`, `down`."
+url: "{{smsUrl}}/_faults"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "dropRate": 0.02
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 5000

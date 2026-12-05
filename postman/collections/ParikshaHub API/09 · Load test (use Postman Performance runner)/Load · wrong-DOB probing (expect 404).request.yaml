@@ -1,0 +1,18 @@
+$kind: http-request
+description: Abuse traffic must be cheap and reveal nothing.
+url: "{{resultsUrl}}/results/{{loadNo}}?dob=1900-01-01"
+method: GET
+queryParams:
+  dob: 1900-01-01
+auth:
+  type: noauth
+scripts:
+  - type: beforeRequest
+    code: |-
+      const pool = JSON.parse(pm.collectionVariables.get("loadPool") || "[]");
+      pm.variables.set("loadNo", (pool[Math.floor(Math.random() * pool.length)] || {}).no);
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test("status is 404", () => pm.response.to.have.status(404));
+    language: text/javascript
+order: 4000

@@ -1,0 +1,28 @@
+# Dependencies and build output (root workspaces and web/)
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# Secrets and local configuration: commit an .env.example instead
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+
+# Logs and scratch
+*.log
+npm-debug.log*
+tmp/
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# The assessment brief is not ours to publish
+take-home_assessment*.pdf

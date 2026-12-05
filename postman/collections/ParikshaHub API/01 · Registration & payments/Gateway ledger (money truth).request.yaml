@@ -1,0 +1,11 @@
+$kind: http-request
+description: What the 'bank' actually charged and refunded. The invariant runner compares this with our database.
+url: "{{gatewayUrl}}/_ledger"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 11000

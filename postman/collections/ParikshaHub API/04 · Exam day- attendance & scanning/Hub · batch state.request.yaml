@@ -1,0 +1,13 @@
+$kind: http-request
+description: Which sheets are still missing — what a hub asks after reconnecting.
+url: "{{scoringUrl}}/hub/batches/{{batchId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{hubToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 10000

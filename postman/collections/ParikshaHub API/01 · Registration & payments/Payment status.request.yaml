@@ -1,0 +1,13 @@
+$kind: http-request
+description: Poll until `SUCCESS`. `refund` is non-null only for duplicates or upheld objections.
+url: "{{registrationUrl}}/payments/{{newPaymentId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("readable", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+    language: text/javascript
+order: 8000

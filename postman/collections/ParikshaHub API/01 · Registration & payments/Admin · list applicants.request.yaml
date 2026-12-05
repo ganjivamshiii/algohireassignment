@@ -1,0 +1,15 @@
+$kind: http-request
+description: Paged admin list; filter with `feeStatus`.
+url: "{{registrationUrl}}/admin/applicants?limit=20"
+method: GET
+queryParams:
+  limit: "20"
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 12000

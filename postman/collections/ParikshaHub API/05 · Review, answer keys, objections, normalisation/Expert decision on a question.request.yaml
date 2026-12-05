@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  One decision per (shift, question) applies to every objection on it. UPHELD objections are refunded
+  exactly once (ObjectionUpheld → registration → gateway refund). `dropped: true` removes a question.
+url: "{{scoringUrl}}/admin/objections/decisions"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "shiftId": 1,
+      "q": 42,
+      "decision": "REJECTED"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{expertToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("decided, or key already final", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));
+    language: text/javascript
+order: 10000

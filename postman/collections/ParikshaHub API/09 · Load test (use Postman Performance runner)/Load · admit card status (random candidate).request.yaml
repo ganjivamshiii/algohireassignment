@@ -1,0 +1,21 @@
+$kind: http-request
+description: Release-day polling of 'is my card ready?' (scenario 6).
+url: "{{allocationUrl}}/applicants/{{loadId}}/admit-card"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: beforeRequest
+    code: |-
+      const pool = JSON.parse(pm.collectionVariables.get("loadPool") || "[]");
+      const p = pool[Math.floor(Math.random() * pool.length)] || {};
+      pm.variables.set("loadId", p.id);
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("ok", () => pm.response.to.have.status(200));
+      pm.test("under 500 ms", () => pm.expect(pm.response.responseTime).to.be.below(500));
+    language: text/javascript
+order: 3000

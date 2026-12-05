@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  ⚠️ Starts a long process: final key per shift from the decisions, re-score every sheet in chunks
+  (crash-safe, scenario 11), then normalise. Poll the process below.
+url: "{{scoringUrl}}/admin/keys/final"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "final key after objections"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{expertToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("started or already final", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));
+      if (pm.response.code < 300 && pm.response.json().processId) pm.collectionVariables.set("processId", pm.response.json().processId);
+    language: text/javascript
+order: 11000

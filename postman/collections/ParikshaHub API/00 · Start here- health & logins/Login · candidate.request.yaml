@@ -1,0 +1,27 @@
+$kind: http-request
+description: |-
+  Candidates log in with **application number + date of birth**. The token carries `applicantId`
+  and `applicationNo`, and every service uses them to make sure a candidate can only ever see their own data.
+url: "{{registrationUrl}}/auth/login"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "applicationNo": "{{applicationNo}}",
+      "dob": "{{dob}}"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const j = pm.response.json();
+      pm.test("candidate role", () => pm.expect(j.role).to.eql("candidate"));
+      pm.collectionVariables.set("candidateToken", j.token);
+    language: text/javascript
+order: 17000

@@ -1,0 +1,15 @@
+$kind: http-request
+description: RESCORING → NORMALISING → DONE, with `normVersionId` at the end.
+url: "{{scoringUrl}}/admin/processes/{{processId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("readable", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+      if (pm.response.code === 200 && pm.response.json().normVersionId) pm.collectionVariables.set("normVersionId", pm.response.json().normVersionId);
+    language: text/javascript
+order: 12000

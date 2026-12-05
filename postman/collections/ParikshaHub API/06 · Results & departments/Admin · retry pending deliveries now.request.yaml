@@ -1,0 +1,18 @@
+$kind: http-request
+description: After an endpoint comes back, skip the remaining backoff. Order per department is still preserved.
+url: "{{resultsUrl}}/admin/departments/deliveries/retry"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: "{}"
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 10000

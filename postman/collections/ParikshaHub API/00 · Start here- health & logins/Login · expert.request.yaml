@@ -1,0 +1,26 @@
+$kind: http-request
+description: Staff login for the **expert** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.
+url: "{{registrationUrl}}/auth/login"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "username": "expert",
+      "password": "expert123"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const j = pm.response.json();
+      pm.test("token returned", () => pm.expect(j.token).to.be.a("string"));
+      pm.test("role is expert", () => pm.expect(j.role).to.eql("expert"));
+      pm.collectionVariables.set("expertToken", j.token);
+    language: text/javascript
+order: 11000

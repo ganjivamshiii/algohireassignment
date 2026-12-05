@@ -1,0 +1,38 @@
+$kind: http-request
+description: |-
+  Creates an applicant. Fails with **409** once registration has closed (the seeded stack is already
+  closed after scenario 1, so 409 is the expected answer there — the test accepts both).
+url: "{{registrationUrl}}/applicants"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Postman Learner",
+      "dob": "2001-04-15",
+      "phone": "9876543210",
+      "email": "learner@example.com",
+      "districtPrefs": [
+        3,
+        7,
+        12
+      ],
+      "pwd": false,
+      "needsScribe": false
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("created, or registration already closed", () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));
+      if (pm.response.code === 201) {
+        const a = pm.response.json();
+        pm.collectionVariables.set("newApplicantId", a.id);
+        pm.collectionVariables.set("newApplicationNo", a.applicationNo);
+        pm.test("application number assigned", () => pm.expect(a.applicationNo).to.match(/^PH\d{7}$/));
+      }
+    language: text/javascript
+order: 1000

@@ -1,0 +1,16 @@
+$kind: http-request
+description: |-
+  Queues the snapshot job (idempotent: fixed jobId). It streams paid applicants into a gzipped NDJSON
+  file in object storage, records its sha256, and emits **RegistrationClosed**. Allocation, results and
+  notifications import from that file and verify the hash.
+url: "{{registrationUrl}}/admin/registration/close"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 202", () => pm.response.to.have.status(202));
+    language: text/javascript
+order: 13000

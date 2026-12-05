@@ -1,0 +1,8 @@
+$kind: collection
+description: |-
+  **Service:** results (port 3004). Builds the merit list from a normalisation version and publishes it
+  as a numbered **revision** at an announced minute. Before that minute nobody — not even with a direct
+  API call — sees anything (invariant 6). Corrections are new revisions with a reason; nothing is edited
+  in place (invariant 7). Lookups are served from Redis with a database fallback and keep working when
+  scoring is down (scenario 12).
+order: 7000

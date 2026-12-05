@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  Builds the exam-day picture from the allocation roster: who is present/absent, and the faults to
+  inject (`unreadable` faint sheets, `corrupt` images, `sheetsForAbsent`).
+url: "{{hubUrl}}/_control/exam"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "seed": 42,
+      "absentRate": 0.03,
+      "unreadable": 50,
+      "corrupt": 1,
+      "sheetsForAbsent": 2
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("planned (or already planned)", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));
+    language: text/javascript
+order: 1000

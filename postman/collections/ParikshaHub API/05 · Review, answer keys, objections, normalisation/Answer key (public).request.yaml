@@ -1,0 +1,11 @@
+$kind: http-request
+description: Latest key for shift 1 with status PROVISIONAL or FINAL. `?version=` for history.
+url: "{{scoringUrl}}/keys/1"
+method: GET
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 4000

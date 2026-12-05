@@ -1,0 +1,24 @@
+$kind: http-request
+description: Only while the key is PROVISIONAL (409 after). Same question twice returns the same objection.
+url: "{{scoringUrl}}/objections"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "q": 42,
+      "claimedAnswer": "B"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{candidateToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("filed, or window closed", () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));
+      if (pm.response.code === 201) pm.collectionVariables.set("objectionId", pm.response.json().id);
+    language: text/javascript
+order: 6000

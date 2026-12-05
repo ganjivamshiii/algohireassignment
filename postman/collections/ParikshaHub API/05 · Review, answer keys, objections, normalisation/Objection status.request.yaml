@@ -1,0 +1,13 @@
+$kind: http-request
+description: PENDING_PAYMENT → SUBMITTED → UPHELD/REJECTED.
+url: "{{scoringUrl}}/objections/{{objectionId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{candidateToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("readable", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+    language: text/javascript
+order: 9000

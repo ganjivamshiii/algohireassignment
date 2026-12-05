@@ -1,0 +1,23 @@
+$kind: http-request
+description: |-
+  Recomputes every revision from the stored normalisation snapshots and compares with the published hash
+  (scenario 18). `matches: true` for each.
+url: "{{resultsUrl}}/admin/merit/rebuild"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: "{}"
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      pm.test("every rebuilt revision matches", () => pm.expect(pm.response.json().every(x => x.matches)).to.eql(true));
+    language: text/javascript
+order: 14000

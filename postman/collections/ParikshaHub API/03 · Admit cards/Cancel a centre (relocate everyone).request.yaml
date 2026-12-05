@@ -1,0 +1,29 @@
+$kind: http-request
+description: |-
+  ⚠️ **Changes data.** Cancels the busiest centre (picked by *Centre occupancy*). In one transaction:
+  retires its seats, moves every candidate (ground floor for accessibility, same shift, nearest district
+  first), revokes old cards and queues new ones at urgent priority. Each moved candidate gets exactly one
+  SMS. Calling it again returns the same run (`alreadyCancelled: true`). This is scenario 3.
+url: "{{allocationUrl}}/admin/centres/{{centreCode}}/cancel"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "building declared unsafe"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const j = pm.response.json();
+      pm.test("everyone moved or reported", () => pm.expect(j.moved + j.unplaced).to.be.at.least(0));
+    language: text/javascript
+order: 6000

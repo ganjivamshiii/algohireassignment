@@ -1,0 +1,15 @@
+$kind: http-request
+description: Key, sha256 and row count of the snapshot.
+url: "{{registrationUrl}}/admin/registration/snapshot"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+      pm.test("one snapshot", () => pm.expect(pm.response.json().length).to.be.at.most(1));
+    language: text/javascript
+order: 14000

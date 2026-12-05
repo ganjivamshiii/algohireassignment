@@ -1,0 +1,19 @@
+$kind: http-request
+description: Centres report attendance. `offlineCentres` hold theirs back to send later, out of order (scenario 15).
+url: "{{hubUrl}}/_control/attendance"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "offlineCentres": 0
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 2000

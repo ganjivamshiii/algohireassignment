@@ -1,0 +1,11 @@
+$kind: collection
+name: "00 · Start here: health & logins"
+description: |-
+  Run this folder first (Runner → select folder → Run). It checks every service is up and logs in
+  each role, saving the tokens into collection variables (`adminToken`, `expertToken`, …) that the
+  rest of the collection uses.
+
+  **Roles** — `admin` (everything), `expert` (sheet review, answer keys, objection decisions),
+  `hub` (scan-centre uploads, attendance), `finance` (refunds, payment audit),
+  `department` (its own selections), `candidate` (only their own data).
+order: 1000

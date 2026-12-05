@@ -1,0 +1,19 @@
+$kind: http-request
+description: "Seats vs assigned per centre and shift. Invariant 2: assigned ≤ seats."
+url: "{{allocationUrl}}/admin/centres/occupancy"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const rows = pm.response.json();
+      pm.test("no centre-shift overfilled", () => pm.expect(rows.filter(r => r.assigned > r.seats).length).to.eql(0));
+      const busiest = rows.filter(r => r.status === "ACTIVE").sort((a, b) => b.assigned - a.assigned)[0];
+      if (busiest) pm.collectionVariables.set("centreCode", busiest.code);
+    language: text/javascript
+order: 4000

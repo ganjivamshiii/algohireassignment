@@ -1,0 +1,26 @@
+$kind: http-request
+description: |-
+  Re-sends history from the outbox to one service (e.g. a new consumer, or one that lost its data).
+  Safe because consumers dedupe by event id.
+url: "{{registrationUrl}}/admin/events/replay"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "service": "results",
+      "types": [
+        "registration.RegistrationClosed"
+      ]
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("status is 200", () => pm.response.to.have.status(200));
+    language: text/javascript
+order: 3000

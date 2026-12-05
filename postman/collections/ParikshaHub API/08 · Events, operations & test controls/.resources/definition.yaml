@@ -1,0 +1,6 @@
+$kind: collection
+description: |-
+  How the services talk: each writes its events to an **outbox** table in the same transaction as the
+  data change; a relay publishes them to per-service queues; consumers record each event id in an
+  **inbox** in the same transaction as their handler, so a redelivered event is a no-op.
+order: 9000

@@ -1,0 +1,18 @@
+$kind: http-request
+description: "Each run: kind, hashes, counts. A VERIFY's `detail.matches` should be true."
+url: "{{allocationUrl}}/admin/allocation/runs"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const runs = pm.response.json();
+      const v = runs.find(r => r.kind === "VERIFY" && r.status === "DONE");
+      if (v) pm.test("verify matches commit", () => pm.expect(v.detail.matches).to.eql(true));
+    language: text/javascript
+order: 3000

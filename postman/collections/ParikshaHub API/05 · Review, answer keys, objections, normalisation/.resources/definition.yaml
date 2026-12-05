@@ -1,0 +1,8 @@
+$kind: collection
+description: |-
+  **Human review**: faint sheets the machine can't read go to a queue; experts key them in while scoring
+  of everything else continues (scenario 8).
+
+  **Answer keys**: provisional key → objections (₹100, refunded if upheld) → final key → re-score →
+  normalise. Every mark is traceable to (sheet, key version) — invariant 5.
+order: 6000

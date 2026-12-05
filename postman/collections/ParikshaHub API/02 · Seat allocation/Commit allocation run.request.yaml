@@ -1,0 +1,21 @@
+$kind: http-request
+description: Request a COMMIT. On the seeded stack it's already done, so expect **409** with the existing run id — that's the guard working.
+url: "{{allocationUrl}}/admin/allocation/runs"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "kind": "COMMIT"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("accepted or already committed", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));
+    language: text/javascript
+order: 1000

@@ -1,0 +1,15 @@
+$kind: http-request
+description: Creates cards for everyone seated who doesn't have a live card yet. Safe to call again — it only fills gaps.
+url: "{{allocationUrl}}/admin/admit-cards/runs"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 202", () => pm.response.to.have.status(202));
+      pm.collectionVariables.set("cardRunId", pm.response.json().runId);
+    language: text/javascript
+order: 1000

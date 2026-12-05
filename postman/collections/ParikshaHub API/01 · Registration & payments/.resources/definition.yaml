@@ -1,0 +1,12 @@
+$kind: collection
+description: |-
+  **Service:** registration (port 3001). Owns applicants, fees, refunds and the registration snapshot.
+
+  **Key ideas to look for**
+  - *One open order per purpose*: asking to pay twice returns the same order (`resumed: true`), so a
+    refreshed page can never create two charges.
+  - *Signals are monotonic*: gateway callbacks may arrive late, twice, or never. SUCCESS beats FAILED; a
+    second capture becomes `DUPLICATE` and is refunded automatically; a missing callback is found by the
+    reconciler polling the gateway.
+  - *Snapshot*: closing registration writes one immutable, hashed file that downstream services import.
+order: 2000

@@ -1,0 +1,13 @@
+$kind: http-request
+description: Marks the batch complete once every manifest entry has arrived; ingestion queues each sheet for reading and scoring.
+url: "{{scoringUrl}}/hub/batches/{{batchId}}/complete"
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{hubToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("completed", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));
+    language: text/javascript
+order: 9000

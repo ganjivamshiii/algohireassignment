@@ -1,0 +1,13 @@
+{
+  "name": "@ph/scenarios",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "scenario": "tsx src/cli.ts scenario",
+    "all": "tsx src/cli.ts all"
+  },
+  "dependencies": {
+    "@ph/common": "*"
+  }
+}

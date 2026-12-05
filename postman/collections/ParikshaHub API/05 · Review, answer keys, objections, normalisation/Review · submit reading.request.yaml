@@ -1,0 +1,21 @@
+$kind: http-request
+description: 150 characters, `A`–`D` or `-` for blank. The sheet becomes `READ` (by `HUMAN`) and is scored.
+url: "{{scoringUrl}}/admin/review/{{reviewSheetId}}"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "responses": "------------------------------------------------------------------------------------------------------------------------------------------------------"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{expertToken}}"
+scripts:
+  - type: afterResponse
+    code: pm.test("accepted or already reviewed", () => pm.expect(pm.response.code).to.be.oneOf([200, 404, 409]));
+    language: text/javascript
+order: 3000

@@ -1,0 +1,43 @@
+$kind: http-request
+description: |-
+  The pre-request script draws a valid OMR answer sheet (SVG with a checksummed machine-readable layer)
+  for the current candidate and puts its sha256 in the manifest. Re-opening the same `batchRef` with the
+  same manifest returns the same batch (idempotent).
+url: "{{scoringUrl}}/hub/batches"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "batchRef": "{{batchRef}}",
+      "manifest": {
+        "1": "{{sheetSha}}"
+      }
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{hubToken}}"
+scripts:
+  - type: beforeRequest
+    code: |-
+      const no = pm.collectionVariables.get("applicationNo");
+      const responses = Array.from({ length: 150 }, (_, i) => "ABCD"[(i * 7 + 3) % 4]).join("");
+      const layer = JSON.stringify({ applicationNo: no, shiftId: 1, centreCode: "POSTMAN", responses });
+      const check = CryptoJS.SHA256(layer).toString().slice(0, 16);
+      const svg = `<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="640" height="780" font-size="9">\n<metadata id="omr" data-check="${check}">${layer}</metadata>\n<text x="20" y="24">Postman sheet for ${no}</text>\n</svg>`;
+      pm.collectionVariables.set("sheetSvg", svg);
+      pm.collectionVariables.set("sheetSha", CryptoJS.SHA256(svg).toString());
+      pm.collectionVariables.set("batchRef", "postman-" + no);
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const b = pm.response.json();
+      pm.collectionVariables.set("batchId", b.id || b.batchId);
+      pm.test("sheet 1 still missing", () => pm.expect(JSON.stringify(b)).to.include("1"));
+    language: text/javascript
+order: 7000

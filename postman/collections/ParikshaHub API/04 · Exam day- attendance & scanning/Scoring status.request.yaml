@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Sheets by read status, rejected images, objections, normalisation versions, and the **completeness
+  gate** per shift (all present candidates scored, nothing awaiting review or attendance) that must be
+  green before normalisation is allowed.
+url: "{{scoringUrl}}/admin/scoring/status"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{adminToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("status is 200", () => pm.response.to.have.status(200));
+
+      const s = pm.response.json();
+      const v = s.normalisationVersions || [];
+      if (v.length) pm.collectionVariables.set("normVersionId", v[v.length - 1].id);
+    language: text/javascript
+order: 5000

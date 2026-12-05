@@ -1,0 +1,22 @@
+name: ParikshaHub-local
+values:
+  - key: registrationUrl
+    value: 'http://localhost:3001'
+  - key: allocationUrl
+    value: 'http://localhost:3002'
+  - key: scoringUrl
+    value: 'http://localhost:3003'
+  - key: resultsUrl
+    value: 'http://localhost:3004'
+  - key: notificationsUrl
+    value: 'http://localhost:3005'
+  - key: gatewayUrl
+    value: 'http://localhost:4001'
+  - key: hubUrl
+    value: 'http://localhost:4002'
+  - key: smsUrl
+    value: 'http://localhost:4003'
+  - key: whatsappUrl
+    value: 'http://localhost:4004'
+  - key: deptUrl
+    value: 'http://localhost:4005'

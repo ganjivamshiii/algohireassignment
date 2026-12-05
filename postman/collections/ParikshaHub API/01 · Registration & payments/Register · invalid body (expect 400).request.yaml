@@ -1,0 +1,26 @@
+$kind: http-request
+description: "Validation is done with zod at the edge: three *distinct* district preferences, a 10-digit phone, ISO date of birth."
+url: "{{registrationUrl}}/applicants"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "X",
+      "dob": "15-04-2001",
+      "phone": "123",
+      "email": "bad",
+      "districtPrefs": [
+        1,
+        1
+      ]
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: pm.test("rejected", () => pm.expect(pm.response.code).to.be.oneOf([400, 409]));
+    language: text/javascript
+order: 2000

@@ -1,0 +1,22 @@
+{
+  "name": "@ph/allocation",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "api": "tsx src/api.ts",
+    "worker": "tsx src/worker.ts",
+    "cards": "tsx src/cards-worker.ts",
+    "migrate": "tsx src/migrate.ts",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@ph/common": "*",
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/pdfkit": "^0.17.7",
+    "@types/qrcode": "^1.5.6"
+  }
+}

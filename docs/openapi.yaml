@@ -1,0 +1,2765 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub Platform API
+  version: 1.0.0
+  description: |
+    HTTP APIs of the five ParikshaHub services (registration, allocation, scoring,
+    results, notifications). Each service listens on its own port; the per-path
+    `servers` entries point "Try it" at the right one.
+
+    The web UI (nginx, port 8080) proxies `/api/<service>/` to each service, e.g.
+    `http://localhost:8080/api/results/results/PH0000001` maps to
+    `http://localhost:3004/results/PH0000001`.
+
+    **Auth.** Stateless HMAC-signed JWT bearer tokens (obtain one from
+    `POST /auth/login` on registration). Roles: `candidate`, `admin`, `finance`,
+    `expert`, `hub`, `department`, `system`. A missing/invalid token on a protected
+    route returns 401 `{"error":"unauthenticated"}`; a wrong role returns 403
+    `{"error":"forbidden"}`. The `system` role (service-to-service) passes every
+    role check. Invalid or expired tokens are treated as anonymous.
+
+    **Errors.** Routes throw `HttpError(status, message)` which is returned as
+    `{"error": "<message>"}` (some carry a richer body, documented per operation).
+    Any unexpected exception becomes 500 `{"error":"internal_error","traceId":"..."}`.
+
+    **Tracing.** Every response carries the trace id header; send it on requests to
+    join an existing trace.
+
+    **Audit fields.** Persisted entities have `id` (uuid) plus `createdAt`,
+    `createdBy`, `lastModifiedAt`, `lastModifiedBy`.
+servers:
+  - url: http://localhost:3001
+    description: registration
+  - url: http://localhost:3002
+    description: allocation
+  - url: http://localhost:3003
+    description: scoring
+  - url: http://localhost:3004
+    description: results
+  - url: http://localhost:3005
+    description: notifications
+  - url: http://localhost:8080/api/registration
+    description: registration via web UI proxy (substitute allocation/scoring/results/notifications for other services)
+
+x-servers-registration: &srvRegistration
+  - url: http://localhost:3001
+    description: registration
+  - url: http://localhost:8080/api/registration
+    description: registration via web UI proxy
+x-servers-allocation: &srvAllocation
+  - url: http://localhost:3002
+    description: allocation
+  - url: http://localhost:8080/api/allocation
+    description: allocation via web UI proxy
+x-servers-scoring: &srvScoring
+  - url: http://localhost:3003
+    description: scoring
+  - url: http://localhost:8080/api/scoring
+    description: scoring via web UI proxy
+x-servers-results: &srvResults
+  - url: http://localhost:3004
+    description: results
+  - url: http://localhost:8080/api/results
+    description: results via web UI proxy
+x-servers-notifications: &srvNotifications
+  - url: http://localhost:3005
+    description: notifications
+  - url: http://localhost:8080/api/notifications
+    description: notifications via web UI proxy
+x-servers-all: &srvAll
+  - url: http://localhost:3001
+    description: registration
+  - url: http://localhost:3002
+    description: allocation
+  - url: http://localhost:3003
+    description: scoring
+  - url: http://localhost:3004
+    description: results
+  - url: http://localhost:3005
+    description: notifications
+
+tags:
+  - name: Registration
+    description: Login, applicants, photos, fee/objection payments, gateway webhook, refunds, closing registration (port 3001).
+  - name: Allocation
+    description: Seat allocation runs, rosters, occupancy, admit cards, public QR verification, centre cancellation (port 3002).
+  - name: Scoring
+    description: Hub scan uploads, attendance, human review, answer keys, objections, rescoring and normalisation (port 3003).
+  - name: Results
+    description: Candidate result lookup, revision scheduling, merit lists, department selections and deliveries (port 3004).
+  - name: Notifications
+    description: Vendor delivery-receipt webhooks and notification reach views (port 3005).
+  - name: Platform/Ops
+    description: Routes every service exposes (health, alerts, outbox replay/stats, invariant audits).
+  - name: Test controls
+    description: Test-only routes under `/_test/*`. Those registered by the shared app scaffolding are disabled when ENABLE_TEST_CONTROLS=false; service-specific ones are noted per operation.
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ---------------------------------------------------------------- Platform/Ops (all services)
+  /health:
+    servers: *srvAll
+    get:
+      tags: [Platform/Ops]
+      operationId: health
+      summary: Liveness check
+      description: Returns ok plus the service name. Public. Available on every service.
+      security: []
+      responses:
+        '200':
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, service]
+                properties:
+                  ok: { type: boolean, const: true }
+                  service: { type: string, examples: [registration] }
+
+  /_ops/alerts:
+    servers: *srvAll
+    get:
+      tags: [Platform/Ops]
+      operationId: listAlerts
+      summary: Platform-wide operator alert feed
+      description: |
+        Roles: admin. Returns the latest 100 alerts, newest first, from a capped shared Redis list,
+        so every service shows the same platform-wide feed.
+      responses:
+        '200':
+          description: Alerts, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Alert' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/events/replay:
+    servers: *srvAll
+    post:
+      tags: [Platform/Ops]
+      operationId: replayOutboxEvents
+      summary: Replay outbox events to a consuming service
+      description: |
+        Roles: admin. Re-publishes this service's outbox events (optionally filtered by type) for the
+        named consumer service. Consumers dedupe by eventId via their inbox, so replays are safe.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                service:
+                  type: string
+                  description: Target consumer service name.
+                types:
+                  type: array
+                  items: { type: string }
+                  description: Event types to replay; empty or omitted means all.
+            example:
+              service: allocation
+              types: [RegistrationClosed]
+      responses:
+        '200':
+          description: Number of events replayed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  replayed: { description: Result of the replay (count of events re-published). }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/events/stats:
+    servers: *srvAll
+    get:
+      tags: [Platform/Ops]
+      operationId: outboxStats
+      summary: Outbox counts by event type and version
+      description: "Roles: admin. Counts of outbox events and how many have been published, grouped by (type, version)."
+      responses:
+        '200':
+          description: One row per (type, version).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type: { type: string }
+                    version: { type: integer }
+                    events: { type: integer }
+                    published: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /_audit/invariants:
+    servers: *srvAll
+    get:
+      tags: [Platform/Ops]
+      operationId: auditInvariants
+      summary: Read-only invariant checks for this service
+      description: |
+        Each service reports its own named checks (each with up to 20 sample violations).
+        Roles: admin on allocation, scoring, results and notifications; admin or finance on registration.
+
+        Keys per service:
+        - registration: `oneSuccessPerPurpose`, `everyDuplicateRefunded`, `paidMatchesPayment` (these entries have no `count`).
+        - allocation: `inv2_noCentreShiftOverfilled`, `inv3_oneSeatPerCandidate`, `inv3_oneCandidatePerSeat`,
+          `inv3_everyCandidateSeatedOrReported`, `inv3_reRunsMatch`, `accessibilityMet`, `cards_noGapsInFinishedRuns`,
+          `cards_oneLiveCardPerCandidate`, `cards_everySeatedCandidateHasCard`, `nobodySeatedAtCancelledCentre`, `liveCardMatchesCurrentSeat`.
+        - scoring: `inv4_noSheetLost`, `inv4_noSheetScoredTwiceAgainstSameKey`, `inv4_oneSheetPerCandidate`,
+          `inv5_everyMarkTraceable`, `absentSheetsNotScored`, `upheldObjectionsHavePayment`.
+        - results: `inv7_revisionsNumberedWithReasons`, `inv6_noRowVisibleBeforeAnnouncedMinute`, `inv7_meritMatchesPublishedHash`,
+          `inv7_readModelComplete`, `departmentNotificationSequenceHasNoGaps`.
+        - notifications: `inv9_noDuplicateNotificationPerChannel`, `inv9_everyCandidateReachableOnSomeChannel`.
+      responses:
+        '200':
+          description: Invariant report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvariantReport' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Test controls (shared)
+  /_test/clock:
+    servers: *srvAll
+    get:
+      tags: [Test controls]
+      operationId: getClock
+      summary: Read the platform clock
+      description: |
+        Returns the current platform clock (which tests may move). Public. Note: unlike the other
+        `/_test/*` routes this one is always mounted, even when ENABLE_TEST_CONTROLS=false.
+      security: []
+      responses:
+        '200':
+          description: Current platform time.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClockResponse' }
+    post:
+      tags: [Test controls]
+      operationId: setClock
+      summary: Set, advance or reset the platform clock
+      description: |
+        Test controls — disabled when ENABLE_TEST_CONTROLS=false. Roles: admin.
+        Exactly one of `reset`, `now` or `advanceMs` is applied, checked in that order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reset: { type: boolean, description: Return to real time. }
+                now: { type: string, format: date-time, description: Jump to this instant. }
+                advanceMs: { type: integer, description: Move forward by this many milliseconds. }
+            example:
+              advanceMs: 3600000
+      responses:
+        '200':
+          description: The new platform time.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClockResponse' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /_test/chaos:
+    servers: *srvAll
+    post:
+      tags: [Test controls]
+      operationId: armChaos
+      summary: Arm a chaos kill point
+      description: |
+        Test controls — disabled when ENABLE_TEST_CONTROLS=false. Roles: admin.
+        Arms the named crash point so the next `kills` passes through it kill the process.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [point]
+              properties:
+                point: { type: string }
+                kills: { type: integer, default: 1 }
+            example:
+              point: allocation.after-commit
+              kills: 1
+      responses:
+        '200':
+          description: Armed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  armed: { type: string }
+                  kills: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /_test/chaos/{point}:
+    servers: *srvAll
+    get:
+      tags: [Test controls]
+      operationId: getChaos
+      summary: Remaining kills for a chaos point
+      description: "Test controls — disabled when ENABLE_TEST_CONTROLS=false. Roles: admin."
+      parameters:
+        - name: point
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Remaining kill count, or null if not armed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  point: { type: string }
+                  remaining: { type: [integer, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /_test/contracts/publish-version:
+    servers: *srvAll
+    post:
+      tags: [Test controls]
+      operationId: setPublishVersion
+      summary: Override the event version a producer publishes
+      description: |
+        Test controls — disabled when ENABLE_TEST_CONTROLS=false. Roles: admin.
+        Forces producers to publish event `type` at `version` (to exercise consumer upcasting);
+        omit `version` to restore the default.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string }
+                version: { type: integer }
+            example:
+              type: FeePaid
+              version: 2
+      responses:
+        '200':
+          description: Current override.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  type: { type: string }
+                  version:
+                    description: The version set, or the string "default" when cleared.
+                    oneOf:
+                      - type: integer
+                      - type: string
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Registration (3001)
+  /auth/login:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: login
+      summary: Obtain a JWT
+      description: |
+        Public. Candidates log in with `applicationNo` + `dob`; staff with `username` + `password`
+        (demo staff list). The returned token is accepted by every service.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  title: Candidate
+                  required: [applicationNo, dob]
+                  properties:
+                    applicationNo: { type: string }
+                    dob: { type: string, format: date }
+                - type: object
+                  title: Staff
+                  required: [username, password]
+                  properties:
+                    username: { type: string }
+                    password: { type: string }
+            examples:
+              candidate:
+                value: { applicationNo: PH0000001, dob: '2001-04-15' }
+              staff:
+                value: { username: admin, password: admin123 }
+      responses:
+        '200':
+          description: Token issued (12h TTL).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, role]
+                properties:
+                  token: { type: string }
+                  role: { $ref: '#/components/schemas/Role' }
+                  applicantId: { type: string, format: uuid, description: Present for candidates only. }
+        '401':
+          description: invalid credentials
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /applicants:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: createApplicant
+      summary: Register a new applicant
+      description: |
+        Public. Assigns a sequential application number. `needsScribe` is only kept for PwD
+        applicants; `feeWaiver` makes the fee status WAIVED. Returns 409 once registration is closed
+        (a snapshot exists). Invalid input returns 400 `invalid_request` with the field issues.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewApplicant' }
+            example:
+              name: Asha Verma
+              dob: '2001-04-15'
+              phone: '9876543210'
+              email: asha@example.com
+              districtPrefs: [3, 7, 12]
+              pwd: false
+              needsScribe: false
+              feeWaiver: false
+      responses:
+        '201':
+          description: Applicant created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  applicationNo: { type: string, examples: [PH0000001] }
+                  feeStatus: { type: string, enum: [UNPAID, WAIVED] }
+        '400':
+          description: invalid_request (validation issues listed in `issues`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: registration is closed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /admin/applicants:
+    servers: *srvRegistration
+    get:
+      tags: [Registration]
+      operationId: listApplicantsByFeeStatus
+      summary: List applicants by fee status
+      description: "Roles: admin. Ordered by application number. `feeStatus=SETTLED` means PAID or WAIVED."
+      parameters:
+        - name: feeStatus
+          in: query
+          schema: { type: string, enum: [UNPAID, PAID, WAIVED, SETTLED], default: UNPAID }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, maximum: 5000 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0 }
+      responses:
+        '200':
+          description: Applicant summaries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    applicationNo: { type: string }
+                    dob: { type: string, format: date }
+                    feeStatus: { type: string }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /applicants/{id}:
+    servers: *srvRegistration
+    get:
+      tags: [Registration]
+      operationId: getApplicant
+      summary: Get an applicant
+      description: "Roles: candidate (own record only), admin, system."
+      parameters:
+        - $ref: '#/components/parameters/ApplicantId'
+      responses:
+        '200':
+          description: Full applicant row.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Applicant' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /applicants/{id}/photo:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: uploadApplicantPhoto
+      summary: Upload or replace the applicant photo
+      description: |
+        Roles: candidate (own record only), admin, system. Each upload is stored under a new
+        versioned key (never overwritten) and emits ApplicantPhotoUpdated so allocation re-issues
+        the admit card. Concurrent uploads are serialised by a row lock.
+      parameters:
+        - $ref: '#/components/parameters/ApplicantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [imageBase64]
+              properties:
+                imageBase64: { type: string, minLength: 10 }
+                contentType: { type: string, default: image/png }
+            example:
+              imageBase64: iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
+              contentType: image/png
+      responses:
+        '200':
+          description: New photo version.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  photoKey: { type: string, examples: [photos/3f1c.../v2] }
+                  photoVersion: { type: integer }
+        '400':
+          description: imageBase64 required
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /applicants/{id}/payments:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: startPayment
+      summary: Start or resume a payment
+      description: |
+        Roles: candidate (own record only), admin, system. Idempotent "pay now": returns the open
+        payment for the same purpose if one exists (200, `resumed: true`) or creates one (201).
+        Without a body it is the exam fee; with `objectionId` it is that objection's fee.
+        409 if the exam fee is already settled or the purpose was already paid.
+      parameters:
+        - $ref: '#/components/parameters/ApplicantId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                objectionId: { type: string, format: uuid }
+            example: {}
+      responses:
+        '201':
+          description: New payment created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentStart' }
+        '200':
+          description: Existing open payment resumed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentStart' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: applicant not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: |
+            Exam fee already settled (`{"error":"fee_already_settled","feeStatus":"PAID"}`) or
+            purpose already paid (`{"error":"already_paid","paymentId":"..."}`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, enum: [fee_already_settled, already_paid] }
+                  feeStatus: { type: string }
+                  paymentId: { type: string, format: uuid }
+
+  /payments/{id}:
+    servers: *srvRegistration
+    get:
+      tags: [Registration]
+      operationId: getPayment
+      summary: Get a payment with its refund
+      description: |
+        Roles: candidate (own payments only), admin, finance, system. Returns 404 (not 403) when not
+        visible so payment ids cannot be probed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Payment row plus refund (or null).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /payments/callback:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: paymentCallback
+      summary: Payment gateway webhook
+      description: |
+        Public (no JWT); trust comes from an HMAC over the raw body in `x-signature`. Deliveries may
+        be late, out of order or repeated: processing is idempotent and always returns 200 once the
+        signature is valid. A second capture after a success is marked DUPLICATE and auto-refunded.
+      security: []
+      parameters:
+        - name: x-signature
+          in: header
+          required: true
+          schema: { type: string }
+          description: HMAC of the exact raw request body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, status]
+              properties:
+                orderId: { type: string, format: uuid, description: The payment id. }
+                status:
+                  type: string
+                  description: SUCCESS and FAILED are final; anything else is treated as PENDING.
+                  examples: [SUCCESS]
+                txnId: { type: string }
+            example:
+              orderId: 6a7d2a3e-1b2c-4d5e-8f90-123456789abc
+              status: SUCCESS
+              txnId: TXN-88231
+      responses:
+        '200':
+          description: Signal applied (or absorbed as a no-op).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: string
+                    enum: [unknown_payment, noop, failed, duplicate_refunded, success]
+                  status: { type: string }
+                  refundId: { type: string, format: uuid }
+        '401':
+          description: bad signature
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /internal/refunds:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: requestRefund
+      summary: Refund a successful payment
+      description: |
+        Roles: system, finance. Only SUCCESS payments can be refunded. A payment is refunded at most
+        once: repeat calls return the existing refund id. Execution is asynchronous (queued).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentId]
+              properties:
+                paymentId: { type: string, format: uuid }
+                reason: { type: string, default: refund }
+            example:
+              paymentId: 6a7d2a3e-1b2c-4d5e-8f90-123456789abc
+              reason: objection upheld
+      responses:
+        '200':
+          description: Refund recorded and queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  refundId: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: only a successful payment can be refunded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/registration/close:
+    servers: *srvRegistration
+    post:
+      tags: [Registration]
+      operationId: closeRegistration
+      summary: Close registration (async snapshot)
+      description: |
+        Roles: admin. Enqueues the snapshot job with a fixed job id, so repeated clicks enqueue a
+        single job. Once the snapshot exists, new registrations get 409.
+      responses:
+        '202':
+          description: Snapshot job accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId: { type: string, examples: [registration-snapshot] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/registration/snapshot:
+    servers: *srvRegistration
+    get:
+      tags: [Registration]
+      operationId: getRegistrationSnapshot
+      summary: List registration snapshots
+      description: "Roles: admin. Empty array while registration is still open."
+      responses:
+        '200':
+          description: Snapshot rows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RegistrationSnapshot' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Allocation (3002)
+  /admin/allocation/runs:
+    servers: *srvAllocation
+    post:
+      tags: [Allocation]
+      operationId: requestAllocationRun
+      summary: Request an allocation run
+      description: |
+        Roles: admin. `COMMIT` (default) seats candidates from the latest imported registration
+        snapshot; `VERIFY` recomputes and compares without committing. At most one non-failed COMMIT
+        per snapshot (409 `already_committed`). 409 if no snapshot has been imported.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kind: { type: string, enum: [COMMIT, VERIFY], default: COMMIT }
+            example:
+              kind: COMMIT
+      responses:
+        '202':
+          description: Run queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId: { type: string, format: uuid }
+                  kind: { type: string, enum: [COMMIT, VERIFY] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: |
+            `no registration snapshot imported yet`, or
+            `{"error":"already_committed","runId":"..."}`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  runId: { type: string, format: uuid }
+    get:
+      tags: [Allocation]
+      operationId: listAllocationRuns
+      summary: Recent allocation runs
+      description: "Roles: admin. Latest 50 runs, newest first."
+      responses:
+        '200':
+          description: Runs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AllocationRun' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/allocation/runs/{id}:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: getAllocationRun
+      summary: Get an allocation run
+      description: "Roles: admin."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AllocationRun' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/roster:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: getRoster
+      summary: Seat roster (keyset-paginated)
+      description: |
+        Roles: admin, hub. Active seat assignments ordered by application number; pass the last
+        `application_no` as `after` to fetch the next page.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 1000, maximum: 5000 }
+        - name: after
+          in: query
+          description: Return rows with application_no greater than this.
+          schema: { type: string }
+        - name: centre
+          in: query
+          description: Centre code filter.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Roster rows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    application_no: { type: string }
+                    applicant_id: { type: string, format: uuid }
+                    centre_code: { type: string }
+                    shift_id: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/snapshot:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: getImportedSnapshot
+      summary: Latest imported registration snapshot
+      description: "Roles: admin. Returns null when no snapshot has been imported."
+      responses:
+        '200':
+          description: Snapshot or null.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ImportedSnapshot'
+                  - type: 'null'
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/centres/occupancy:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: getCentreOccupancy
+      summary: Seats vs assigned per centre and shift
+      description: "Roles: admin."
+      responses:
+        '200':
+          description: One row per (centre, shift).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    code: { type: string }
+                    district_id: { type: integer }
+                    status: { type: string, examples: [ACTIVE, CANCELLED] }
+                    shift_id: { type: integer }
+                    seats: { type: integer }
+                    assigned: { type: integer }
+                    ground_seats: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/centres/{code}/cancel:
+    servers: *srvAllocation
+    post:
+      tags: [Allocation]
+      operationId: cancelCentre
+      summary: Cancel a centre and relocate its candidates
+      description: |
+        Roles: admin. Marks the centre CANCELLED, moves its candidates to other seats, revokes cards
+        of anyone who could not be placed, and queues urgent re-issued admit cards. Idempotent:
+        cancelling an already-cancelled centre returns the previous outcome with `alreadyCancelled: true`.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1 }
+            example:
+              reason: Venue flooded
+      responses:
+        '200':
+          description: Relocation summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId: { type: string, format: uuid }
+                  alreadyCancelled: { type: boolean }
+                  moved: { type: integer }
+                  unplaced: { type: integer }
+                  cardsQueued: { type: integer }
+        '400':
+          description: a reason is required to cancel a centre
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no centre with that code
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: no registration snapshot imported yet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/admit-cards/runs:
+    servers: *srvAllocation
+    post:
+      tags: [Allocation]
+      operationId: startAdmitCardRun
+      summary: Generate admit cards
+      description: |
+        Roles: admin. Queues a card for every actively seated candidate who has no live card yet,
+        processed in chunks. Re-running only picks up candidates still without a card.
+      responses:
+        '202':
+          description: Card run started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CardRunStarted' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/admit-cards/runs/{id}:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: getAdmitCardRun
+      summary: Admit card run progress
+      description: "Roles: admin. The run row plus card counts by status."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Run with counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CardRun' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /applicants/{id}/admit-card:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: getAdmitCardStatus
+      summary: Admit card status for an applicant
+      description: |
+        Roles: candidate (own record only), admin, system. READY includes a signed download URL
+        and the QR verify token; QUEUED reports how many cards are ahead.
+      parameters:
+        - $ref: '#/components/parameters/ApplicantId'
+      responses:
+        '200':
+          description: Card status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdmitCardStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /verify/admit-card/{token}:
+    servers: *srvAllocation
+    get:
+      tags: [Allocation]
+      operationId: verifyAdmitCard
+      summary: Public QR verification at the exam gate
+      description: |
+        Public. A card is valid only if it is GENERATED, is the applicant's latest version and its
+        centre is still ACTIVE. The token is random and not derivable from the application number.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: "Verification result (may be `valid: false`)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerifyResult' }
+        '404':
+          description: Unknown card.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid: { type: boolean, const: false }
+                  reason: { type: string, const: unknown card }
+
+  /_test/admit-cards/backlog:
+    servers: *srvAllocation
+    post:
+      tags: [Test controls]
+      operationId: rerenderAdmitCards
+      summary: Re-render issued cards to create a bulk backlog
+      description: |
+        Test controls — returns 404 when ENABLE_TEST_CONTROLS=false. Roles: admin. Re-queues already GENERATED cards at bulk priority
+        without changing version or QR token; `exclude` keeps given applicants out.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit: { type: integer, default: 1000000 }
+                exclude:
+                  type: array
+                  items: { type: string, format: uuid }
+            example:
+              limit: 19000
+              exclude: [3f1c2b4a-0000-4000-8000-000000000001]
+      responses:
+        '202':
+          description: Re-render run started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CardRunStarted' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Scoring (3003)
+  /hub/batches:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: openBatch
+      summary: Open a scan upload batch
+      description: |
+        Roles: hub, admin. The manifest maps sheet number to sha256. Idempotent on (hubId, batchRef);
+        reusing a ref with a different manifest is 409. Hub id comes from the token (admins may pass `hubId`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batchRef, manifest]
+              properties:
+                batchRef: { type: string }
+                manifest:
+                  type: object
+                  additionalProperties: { type: string, description: sha256 hex }
+                hubId: { type: string, description: Used only when the token has no hubId (default ADMIN). }
+            example:
+              batchRef: HUB01-2026-12-05-A
+              manifest:
+                '1': 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+                '2': 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+      responses:
+        '200':
+          description: Batch state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchState' }
+        '400':
+          description: batchRef and manifest required, or empty manifest
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: batch ref reused with a different manifest
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /hub/batches/{id}:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getBatch
+      summary: Batch state (for resuming uploads)
+      description: "Roles: hub, admin. Lists the sheet numbers still missing."
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: Batch state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchState' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no such batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /hub/batches/{id}/sheets/{no}:
+    servers: *srvScoring
+    put:
+      tags: [Scoring]
+      operationId: uploadSheet
+      summary: Upload one scanned sheet (raw bytes)
+      description: |
+        Roles: hub, admin. The body is the RAW sheet image (image/svg+xml bytes, max 2 MB), not
+        JSON; its sha256 must match the manifest entry. Re-uploads are no-ops (content-addressed).
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+        - name: 'no'
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          image/svg+xml:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Sheet accepted and queued for ingest.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sheetNo: { type: integer }
+                  sha256: { type: string }
+        '400':
+          description: empty body, or sheet not in manifest
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no such batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: 'checksum mismatch: incomplete or damaged transfer, resend'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /hub/batches/{id}/complete:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: completeBatch
+      summary: Complete a batch
+      description: |
+        Roles: hub, admin. Marks the batch COMPLETE only when no sheet is missing; otherwise returns
+        the current state (with `missing`) unchanged. Safe to repeat.
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      responses:
+        '200':
+          description: Batch state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchState' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no such batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /centres/{code}/attendance:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: recordAttendance
+      summary: Upload attendance for a centre
+      description: |
+        Roles: hub, admin. Last-writer-wins by the centre's own `recordedAt`, so late or replayed
+        uploads never overwrite a newer correction. Records with status other than PRESENT/ABSENT
+        are ignored. Changed candidates are re-queued for scoring.
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [records]
+              properties:
+                shiftId: { type: integer }
+                records:
+                  type: array
+                  items:
+                    type: object
+                    required: [applicationNo, status, recordedAt]
+                    properties:
+                      applicationNo: { type: string }
+                      status: { type: string, enum: [PRESENT, ABSENT] }
+                      recordedAt: { type: string, format: date-time }
+            example:
+              shiftId: 1
+              records:
+                - applicationNo: PH0000001
+                  status: PRESENT
+                  recordedAt: '2026-12-05T09:05:00Z'
+      responses:
+        '200':
+          description: Counts received and actually applied.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: integer }
+                  applied: { type: integer }
+        '400':
+          description: records required
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/review-queue:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getReviewQueue
+      summary: Sheets awaiting human review
+      description: "Roles: admin, expert. Oldest first."
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 500 }
+      responses:
+        '200':
+          description: Queue page and total.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewQueue' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/sheets/{id}/image:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getSheetImage
+      summary: Sheet image (signed URL or raw SVG)
+      description: "Roles: admin, expert. With `raw` set returns the SVG bytes; otherwise a signed URL."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: raw
+          in: query
+          description: Any non-empty value returns the image itself.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Signed URL (JSON) or the image.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string }
+            image/svg+xml:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/review/{id}:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: submitReview
+      summary: Submit a human transcription
+      description: |
+        Roles: admin, expert. Only a NEEDS_REVIEW sheet can be reviewed; concurrent reviewers race
+        safely and the loser gets 409. The sheet is then queued for scoring.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Sheet id.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [responses]
+              properties:
+                responses:
+                  type: string
+                  pattern: '^[ABCD-]{150}$'
+                  description: 150 characters, one per question; `-` for blank.
+            example:
+              responses: ABCD-ABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDA
+      responses:
+        '200':
+          description: Sheet now READ.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sheetId: { type: string, format: uuid }
+                  status: { type: string, const: READ }
+        '400':
+          description: responses must be 150 chars of A-D or -
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: sheet is not awaiting review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /keys/{shiftId}:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getAnswerKey
+      summary: Answer key for a shift
+      description: Public. Latest key version by default, or a specific `version`. Keys are immutable and versioned.
+      security: []
+      parameters:
+        - name: shiftId
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: version
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Key with items.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnswerKey' }
+        '404':
+          description: no key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/keys/final:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: publishFinalKeys
+      summary: Publish FINAL answer keys and start rescoring
+      description: |
+        Roles: expert, admin. Creates a FINAL key version for every shift, applying `changes`
+        (defaults to the upheld objection decisions), then starts a rescore + normalisation process.
+        409 if a shift already has a final key (objections close at that point).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, default: final key after objections }
+                changes:
+                  type: object
+                  description: Map of shiftId to key changes.
+                  additionalProperties:
+                    type: array
+                    items:
+                      type: object
+                      required: [q]
+                      properties:
+                        q: { type: integer }
+                        accepted:
+                          type: array
+                          items: { type: string, enum: [A, B, C, D] }
+                        dropped: { type: boolean }
+            example:
+              reason: final key after objections
+              changes:
+                '1': [{ q: 17, accepted: [B, C] }]
+                '2': [{ q: 42, dropped: true }]
+      responses:
+        '202':
+          description: Keys created; process started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        shiftId: { type: integer }
+                        keyId: { type: string, format: uuid }
+                        version: { type: integer }
+                  processId: { type: string, format: uuid }
+        '400':
+          description: bad question or bad answer in changes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: no key for a shift, or a shift already has a final key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/rescore:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: rescore
+      summary: Rescore all shifts against their latest keys
+      description: "Roles: admin. Starts a RESCORE process (rescoring then normalisation)."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, default: verification re-score }
+            example:
+              reason: verification re-score
+      responses:
+        '202':
+          description: Process started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessStarted' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/normalisation:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: renormalise
+      summary: Re-normalise without key changes
+      description: |
+        Roles: admin. A reason is mandatory because it is recorded on the published normalisation
+        version. Normalisation is gated on completeness (final keys, no pending review, all scored).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1 }
+            example:
+              reason: corrected attendance for centre C012
+      responses:
+        '202':
+          description: Process started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProcessStarted' }
+        '400':
+          description: reason required
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /_test/faults/normalisation:
+    servers: *srvScoring
+    post:
+      tags: [Test controls]
+      operationId: setNormalisationFault
+      summary: Inject a normalisation skew fault
+      description: |
+        Test controls — returns 404 when ENABLE_TEST_CONTROLS=false. Roles: admin. Sets the shift to skew during normalisation (0 clears it).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skewShift: { type: integer, default: 0 }
+            example:
+              skewShift: 2
+      responses:
+        '200':
+          description: Fault set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/processes/{id}:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getProcess
+      summary: Rescore/normalisation process progress
+      description: "Roles: admin, expert. The process row plus per-shift rescore run progress."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Process with runs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Process' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/scoring/status:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getScoringStatus
+      summary: Scoring dashboard
+      description: "Roles: admin, expert. Sheet counts, rejected images, completeness gate, normalisation versions and objection counts."
+      responses:
+        '200':
+          description: Status.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sheets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        read_status: { type: string }
+                        flag: { type: string, description: "'-' when no flag" }
+                        n: { type: integer }
+                  rejectedImages: { type: integer }
+                  completeness: { $ref: '#/components/schemas/Completeness' }
+                  normalisationVersions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        version: { type: integer }
+                        reason: { type: string }
+                        candidates: { type: integer }
+                        createdAt: { type: string, format: date-time }
+                  objections:
+                    type: object
+                    description: Count of objections by status.
+                    additionalProperties: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /objections:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: fileObjection
+      summary: File an objection to the provisional key
+      description: |
+        Roles: candidate (system also passes the role check). Idempotent per (candidate, shift,
+        question): a repeat filing returns the existing objection. Only allowed while the shift's
+        key is PROVISIONAL. The objection starts PENDING_PAYMENT until its fee is paid via
+        `POST /applicants/{id}/payments` with `objectionId`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [q, claimedAnswer]
+              properties:
+                q: { type: integer, minimum: 1, maximum: 150 }
+                claimedAnswer: { type: string, enum: [A, B, C, D] }
+            example:
+              q: 17
+              claimedAnswer: C
+      responses:
+        '201':
+          description: Objection (new or existing).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Objection' }
+        '400':
+          description: bad question number, or claimedAnswer must be A-D
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: no answer sheet on record for this candidate, or objection window is closed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /objections/{id}:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getObjection
+      summary: Get an objection
+      description: |
+        Roles: owning candidate, admin, system. Returns 404 (not 403) when not visible so objection
+        ids cannot be probed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Objection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Objection' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/objections/decisions:
+    servers: *srvScoring
+    post:
+      tags: [Scoring]
+      operationId: decideObjections
+      summary: Decide all objections on a question
+      description: |
+        Roles: expert, admin. One decision per (shift, question) resolves every SUBMITTED objection on
+        it; unpaid objections pick it up when paid. UPHELD emits ObjectionUpheld so the fee is refunded.
+        409 if already decided or the final key is published.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shiftId, q, decision]
+              properties:
+                shiftId: { type: integer }
+                q: { type: integer }
+                decision: { type: string, enum: [UPHELD, REJECTED] }
+                accepted:
+                  type: array
+                  items: { type: string, enum: [A, B, C, D] }
+                  description: Corrected accepted answers (for UPHELD).
+                dropped: { type: boolean, description: Drop the question entirely. }
+            example:
+              shiftId: 1
+              q: 17
+              decision: UPHELD
+              accepted: [B, C]
+              dropped: false
+      responses:
+        '200':
+          description: Number of objections decided.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  decided: { type: integer }
+                  decision: { type: string, enum: [UPHELD, REJECTED] }
+        '400':
+          description: decision must be UPHELD or REJECTED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: final key already published for this shift, or this question has already been decided
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /candidates/{applicationNo}/sheet:
+    servers: *srvScoring
+    get:
+      tags: [Scoring]
+      operationId: getCandidateSheet
+      summary: Candidate's answer sheet and scores
+      description: "Roles: owning candidate (matched by applicationNo), admin, system. Scores are listed per key version."
+      parameters:
+        - $ref: '#/components/parameters/ApplicationNo'
+      responses:
+        '200':
+          description: Sheet with scores.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applicationNo: { type: string }
+                  shiftId: { type: integer }
+                  readStatus: { type: string, examples: [READ, NEEDS_REVIEW] }
+                  readBy: { type: [string, 'null'], examples: [MACHINE, HUMAN] }
+                  flag: { type: [string, 'null'] }
+                  responses: { type: [string, 'null'] }
+                  imageUrl: { type: string }
+                  scores:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key_version: { type: integer }
+                        key_status: { type: string }
+                        raw: { type: number }
+                        correct: { type: integer }
+                        wrong: { type: integer }
+                        blank: { type: integer }
+                        dropped_awarded: { type: integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no sheet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ---------------------------------------------------------------- Results (3004)
+  /results/{applicationNo}:
+    servers: *srvResults
+    get:
+      tags: [Results]
+      operationId: lookupResult
+      summary: Candidate result lookup
+      description: |
+        Public with `dob`, or with a candidate token for the same applicationNo, or admin. Only
+        revisions whose publishAt has passed are visible (nothing is visible before publishAt).
+        Every failure (unknown number, wrong DOB, not yet published) returns the same 404 so the
+        endpoint cannot be used to probe. Success is cached privately for 30s.
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationNo'
+        - name: dob
+          in: query
+          description: Date of birth (YYYY-MM-DD); required for anonymous access.
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Published result.
+          headers:
+            Cache-Control:
+              schema: { type: string, examples: ['private, max-age=30'] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResultLookup' }
+        '404':
+          description: No published result for these details (uniform for every failure; Cache-Control no-store).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: NOT_PUBLISHED }
+                  message: { type: string }
+
+  /admin/results/revisions:
+    servers: *srvResults
+    post:
+      tags: [Results]
+      operationId: scheduleRevision
+      summary: Schedule a result revision
+      description: |
+        Roles: admin. Precomputes revision N+1 from a normalisation version (default: latest
+        imported) and stores it SCHEDULED; it becomes visible at `publishAt` (default now). Only
+        from FINAL keys. A correction (after a published revision) needs a reason and notifies
+        only candidates whose outcome changed. Only one revision may be SCHEDULED at a time.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                normVersionId: { type: string, format: uuid }
+                publishAt: { type: string, format: date-time }
+                reason: { type: string }
+            example:
+              publishAt: '2026-12-20T10:00:00+05:30'
+              reason: result published
+      responses:
+        '201':
+          description: Revision scheduled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevisionScheduled' }
+        '400':
+          description: bad publishAt, or a correction needs a reason
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: normalisation version not imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: |
+            No normalisation received from scoring yet; scored candidates unknown to results;
+            or keys not final (`{"error":"keys_not_final","shifts":[...]}`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  shifts: { type: array, items: { type: object } }
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [Results]
+      operationId: listRevisions
+      summary: List all revisions
+      description: "Roles: admin. Ordered by revision number."
+      responses:
+        '200':
+          description: Revisions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Revision' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/results/revisions/{no}/merit:
+    servers: *srvResults
+    get:
+      tags: [Results]
+      operationId: getMerit
+      summary: Merit list of a revision
+      description: "Roles: admin. Ordered by rank."
+      parameters:
+        - name: 'no'
+          in: path
+          required: true
+          description: Revision number.
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 100, maximum: 100000 }
+      responses:
+        '200':
+          description: Merit rows with the revision's hash.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revisionNo: { type: integer }
+                  meritHash: { type: string }
+                  rows:
+                    type: array
+                    items: { $ref: '#/components/schemas/MeritRow' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no such revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/merit/rebuild:
+    servers: *srvResults
+    post:
+      tags: [Results]
+      operationId: rebuildMerit
+      summary: Rebuild merit/read models and check hashes
+      description: |
+        Roles: admin. Recomputes merit for one revision (or all) from the stored normalisation and
+        compares with the published hash; on mismatch it raises an alert and does not overwrite.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revisionNo: { type: integer }
+            example:
+              revisionNo: 1
+      responses:
+        '200':
+          description: One entry per revision.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    revisionNo: { type: integer }
+                    matches: { type: boolean }
+                    rows: { type: integer }
+                    meritHash: { type: string }
+                    rebuiltHash: { type: string, description: Only on mismatch. }
+                    publishedHash: { type: string, description: Only on mismatch. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: no such revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /departments/{id}/selections:
+    servers: *srvResults
+    get:
+      tags: [Results]
+      operationId: getDepartmentSelections
+      summary: Department's selected candidates (latest published revision)
+      description: "Roles: department (own department only), admin, system."
+      parameters:
+        - $ref: '#/components/parameters/DepartmentId'
+      responses:
+        '200':
+          description: Selections; `revisionNo` null and empty list before anything is published.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  departmentId: { type: string }
+                  revisionNo: { type: [integer, 'null'] }
+                  selections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        application_no: { type: string }
+                        rank: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /departments/{id}/notifications:
+    servers: *srvResults
+    get:
+      tags: [Results]
+      operationId: getDepartmentNotifications
+      summary: Pull-based delivery catch-up
+      description: |
+        Roles: department (own department only), admin, system. Fallback to webhooks: returns
+        deliveries with seq greater than `afterSeq`, only for already PUBLISHED revisions.
+      parameters:
+        - $ref: '#/components/parameters/DepartmentId'
+        - name: afterSeq
+          in: query
+          schema: { type: integer, default: 0 }
+      responses:
+        '200':
+          description: Deliveries in seq order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    seq: { type: integer }
+                    payload: { type: object }
+                    status: { type: string }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/departments/deliveries:
+    servers: *srvResults
+    get:
+      tags: [Results]
+      operationId: getDeliveryStats
+      summary: Department webhook delivery status
+      description: "Roles: admin. Counts by department and status."
+      responses:
+        '200':
+          description: Rows by (department, status).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    department_id: { type: string }
+                    status: { type: string }
+                    n: { type: integer }
+                    max_attempts: { type: integer }
+                    last_error: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/departments/deliveries/retry:
+    servers: *srvResults
+    post:
+      tags: [Results]
+      operationId: retryDeliveries
+      summary: Retry pending department deliveries now
+      description: "Roles: admin. Makes all PENDING deliveries (optionally for one department) due now, skipping backoff."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                departmentId: { type: string }
+            example:
+              departmentId: DEPT01
+      responses:
+        '200':
+          description: Number rescheduled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rescheduled: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /_test/results/wipe:
+    servers: *srvResults
+    post:
+      tags: [Test controls]
+      operationId: wipeResultReadModels
+      summary: Destroy derived result read models
+      description: |
+        Test controls — returns 404 when ENABLE_TEST_CONTROLS=false. Roles: admin. Deletes merit and result_lookup rows and the result
+        cache so scenarios can prove `/admin/merit/rebuild` restores them.
+      responses:
+        '200':
+          description: Wiped.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  wiped: { type: boolean, const: true }
+                  cacheKeys: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Notifications (3005)
+  /notifications/dlr/{vendor}:
+    servers: *srvNotifications
+    post:
+      tags: [Notifications]
+      operationId: deliveryReceipt
+      summary: Vendor delivery-receipt webhook
+      description: |
+        No JWT; authenticated by the per-vendor shared token in `x-vendor-token`. Records the
+        delivery status for the message identified by `clientRef`.
+      security: []
+      parameters:
+        - name: vendor
+          in: path
+          required: true
+          description: Vendor/channel name (upper-cased to the channel).
+          schema: { type: string, examples: [sms] }
+        - name: x-vendor-token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientRef, status]
+              properties:
+                clientRef: { type: string }
+                status: { type: string, examples: [DELIVERED] }
+            example:
+              clientRef: 0b9e6a52-7c1d-4b8e-9f1a-2d3c4b5a6f70
+              status: DELIVERED
+      responses:
+        '200':
+          description: Receipt recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        '401':
+          description: bad vendor token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/notifications/summary:
+    servers: *srvNotifications
+    get:
+      tags: [Notifications]
+      operationId: notificationSummary
+      summary: Notification counts
+      description: "Roles: admin. Counts by kind, ref, channel and status."
+      responses:
+        '200':
+          description: Rows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind: { type: string }
+                    ref: { type: string }
+                    channel: { type: string }
+                    status: { type: string }
+                    n: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/notifications/reach:
+    servers: *srvNotifications
+    get:
+      tags: [Notifications]
+      operationId: notificationReach
+      summary: Reach of one message
+      description: "Roles: admin. For one message (kind + ref), how many candidates were reached on any channel and how many needed the WhatsApp fallback."
+      parameters:
+        - name: kind
+          in: query
+          schema: { type: string, default: RESULT }
+        - name: ref
+          in: query
+          schema: { type: string, default: '1' }
+      responses:
+        '200':
+          description: Reach figures.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  audience: { type: integer }
+                  reached: { type: integer }
+                  via_fallback: { type: integer }
+                  reachedCandidates: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/notifications/candidate/{no}:
+    servers: *srvNotifications
+    get:
+      tags: [Notifications]
+      operationId: candidateNotifications
+      summary: Notifications sent to one candidate
+      description: "Roles: admin. In creation order."
+      parameters:
+        - name: 'no'
+          in: path
+          required: true
+          description: Application number.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Notifications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    kind: { type: string }
+                    ref: { type: string }
+                    channel: { type: string }
+                    status: { type: string }
+                    sent_at: { type: [string, 'null'], format: date-time }
+                    delivered_at: { type: [string, 'null'], format: date-time }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: HMAC-signed JWT from `POST /auth/login`, valid on every service.
+
+  parameters:
+    ApplicantId:
+      name: id
+      in: path
+      required: true
+      description: Applicant id.
+      schema: { type: string, format: uuid }
+    ApplicationNo:
+      name: applicationNo
+      in: path
+      required: true
+      schema: { type: string, examples: [PH0000001] }
+    BatchId:
+      name: id
+      in: path
+      required: true
+      description: Upload batch id.
+      schema: { type: string, format: uuid }
+    DepartmentId:
+      name: id
+      in: path
+      required: true
+      description: Department id.
+      schema: { type: string, examples: [DEPT01] }
+
+  responses:
+    Unauthenticated:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: unauthenticated }
+    Forbidden:
+      description: Role or ownership check failed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: forbidden }
+    NotFound:
+      description: Not found (or not visible to the caller).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: not found }
+    InternalError:
+      description: Unhandled error.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: internal_error, traceId: 4bf92f3577b34da6a3ce929d0e0e4736 }
+
+  schemas:
+    Error:
+      type: object
+      description: Error body. Most errors are `{error}`; the result lookup 404 uses `{status, message}`.
+      properties:
+        error: { type: string }
+        message: { type: string }
+        traceId: { type: string }
+
+    Role:
+      type: string
+      enum: [candidate, admin, finance, expert, hub, department, system]
+
+    Entity:
+      type: object
+      description: Surrogate id plus audit columns carried by every persisted row.
+      required: [id, createdAt, createdBy, lastModifiedAt, lastModifiedBy]
+      properties:
+        id: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, description: 'Actor, e.g. "admin:admin" or "system".' }
+        lastModifiedAt: { type: string, format: date-time }
+        lastModifiedBy: { type: string }
+
+    Alert:
+      type: object
+      properties:
+        at: { type: string, format: date-time }
+        service: { type: string }
+        kind: { type: string, examples: [scan.corrupt_image] }
+        message: { type: string }
+        traceId: { type: string }
+        detail: {}
+
+    ClockResponse:
+      type: object
+      properties:
+        now: { type: string, format: date-time }
+
+    InvariantCheck:
+      type: object
+      required: [ok, violations]
+      properties:
+        ok: { type: boolean }
+        count: { type: integer, description: Total violations (absent in registration's report). }
+        violations:
+          type: array
+          description: Up to 20 sample violating rows.
+          items: { type: object }
+
+    InvariantReport:
+      type: object
+      description: Map of invariant name to its check result.
+      additionalProperties: { $ref: '#/components/schemas/InvariantCheck' }
+
+    NewApplicant:
+      type: object
+      required: [name, dob, phone, email, districtPrefs]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        dob: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
+        phone: { type: string, pattern: '^\d{10}$' }
+        email: { type: string, format: email }
+        districtPrefs:
+          type: array
+          description: Exactly three distinct district ids.
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          items: { type: integer, minimum: 1, maximum: 30 }
+        pwd: { type: boolean, default: false }
+        needsScribe: { type: boolean, default: false, description: Only honoured when pwd is true. }
+        feeWaiver: { type: boolean, default: false }
+
+    Applicant:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            applicationNo: { type: string }
+            name: { type: string }
+            dob: { type: string, format: date }
+            phone: { type: string }
+            email: { type: string }
+            districtPrefs: { type: array, items: { type: integer } }
+            pwd: { type: boolean }
+            needsScribe: { type: boolean }
+            feeWaiver: { type: boolean }
+            feeStatus: { type: string, enum: [UNPAID, PAID, WAIVED] }
+            photoKey: { type: [string, 'null'] }
+            photoVersion: { type: integer }
+            appliedAt: { type: string, format: date-time }
+
+    PaymentStart:
+      type: object
+      properties:
+        paymentId: { type: string, format: uuid }
+        status: { type: string, examples: [CREATED, PENDING] }
+        amount: { type: integer }
+        payUrl: { type: string }
+        resumed: { type: boolean }
+
+    Refund:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            paymentId: { type: string, format: uuid }
+            amount: { type: integer }
+            reason: { type: string }
+            status: { type: string }
+            gatewayRefundId: { type: [string, 'null'] }
+            completedAt: { type: [string, 'null'], format: date-time }
+
+    Payment:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            applicantId: { type: string, format: uuid }
+            purpose: { type: string, description: 'EXAM_FEE or OBJECTION:<objectionId>' }
+            amount: { type: integer }
+            status: { type: string, enum: [CREATED, PENDING, SUCCESS, FAILED, SUPERSEDED, DUPLICATE] }
+            gatewayTxnId: { type: [string, 'null'] }
+            refund:
+              oneOf:
+                - $ref: '#/components/schemas/Refund'
+                - type: 'null'
+
+    RegistrationSnapshot:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            key: { type: string, description: Object storage key of the snapshot. }
+            sha256: { type: string }
+            count: { type: integer }
+
+    ImportedSnapshot:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            snapshotId: { type: string, format: uuid }
+            sha256: { type: string }
+            count: { type: integer }
+            importedAt: { type: string, format: date-time }
+
+    AllocationRun:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            kind: { type: string, examples: [COMMIT, VERIFY, RELOCATE] }
+            snapshotId: { type: string, format: uuid }
+            inputHash: { type: [string, 'null'] }
+            resultHash: { type: [string, 'null'] }
+            status: { type: string, examples: [QUEUED, DONE, FAILED] }
+            assigned: { type: [integer, 'null'] }
+            unallocated: { type: [integer, 'null'] }
+            outsidePreference: { type: [integer, 'null'] }
+            detail: { type: [object, 'null'] }
+            finishedAt: { type: [string, 'null'], format: date-time }
+
+    CardRunStarted:
+      type: object
+      properties:
+        runId: { type: string, format: uuid }
+        total: { type: integer }
+        chunks: { type: integer }
+
+    CardRun:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            status: { type: string, examples: [RUNNING, DONE] }
+            total: { type: integer }
+            chunks: { type: integer }
+            finishedAt: { type: [string, 'null'], format: date-time }
+            counts:
+              type: object
+              description: Card count by status (QUEUED, GENERATED, REVOKED).
+              additionalProperties: { type: integer }
+
+    AdmitCardStatus:
+      type: object
+      description: Shape depends on `state`.
+      required: [state]
+      properties:
+        state: { type: string, enum: [NOT_SCHEDULED, READY, QUEUED, REVOKED] }
+        version: { type: integer }
+        generatedAt: { type: string, format: date-time, description: READY only. }
+        verifyToken: { type: string, description: READY only; the QR token. }
+        downloadUrl: { type: string, description: READY only; signed PDF URL. }
+        cardsAhead: { type: integer, description: QUEUED only. }
+        priority: { type: string, const: urgent, description: QUEUED urgent re-issues only. }
+        reason: { type: [string, 'null'], description: REVOKED only. }
+
+    VerifyResult:
+      type: object
+      properties:
+        valid: { type: boolean }
+        reason:
+          type: string
+          enum: [replaced or withdrawn, not issued yet, superseded]
+          description: Absent when valid.
+        applicationNo: { type: string }
+        cardVersion: { type: integer }
+        latestVersion: { type: integer }
+        centre: { type: string }
+        shift: { type: string }
+
+    BatchState:
+      type: object
+      properties:
+        batchId: { type: string, format: uuid }
+        hubId: { type: string }
+        batchRef: { type: string }
+        status: { type: string, enum: [RECEIVING, COMPLETE] }
+        expected: { type: integer }
+        received: { type: integer }
+        missing: { type: array, items: { type: integer } }
+
+    ReviewQueue:
+      type: object
+      properties:
+        total: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              application_no: { type: string }
+              shift_id: { type: integer }
+              centre_code: { type: string }
+              image_key: { type: string }
+              created_at: { type: string, format: date-time }
+
+    AnswerKey:
+      type: object
+      properties:
+        shiftId: { type: integer }
+        version: { type: integer }
+        status: { type: string, enum: [PROVISIONAL, FINAL] }
+        reason: { type: [string, 'null'] }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              q: { type: integer }
+              accepted: { type: array, items: { type: string } }
+              dropped: { type: boolean }
+
+    ProcessStarted:
+      type: object
+      properties:
+        processId: { type: string, format: uuid }
+
+    Process:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            kind: { type: string, enum: [FINAL_KEY, RESCORE, RENORMALISE] }
+            state: { type: string, examples: [RESCORING, NORMALISING] }
+            reason: { type: string }
+            detail: { type: [object, 'null'] }
+            normVersionId: { type: [string, 'null'], format: uuid }
+            runs:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  shift_id: { type: integer }
+                  total: { type: integer }
+                  status: { type: string }
+                  done: { type: integer }
+
+    Completeness:
+      type: object
+      properties:
+        complete: { type: boolean }
+        shifts:
+          type: array
+          items:
+            type: object
+            properties:
+              shiftId: { type: integer }
+              keyVersion: { type: integer }
+              keyStatus: { type: string }
+              present: { type: integer }
+              scored: { type: integer }
+              needsReview: { type: integer }
+              awaitingAttendance: { type: integer }
+              presentWithoutSheet: { type: integer }
+              unscored: { type: integer }
+              ready: { type: boolean }
+
+    Objection:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            applicantId: { type: string, format: uuid }
+            applicationNo: { type: string }
+            shiftId: { type: integer }
+            q: { type: integer }
+            claimedAnswer: { type: string, enum: [A, B, C, D] }
+            status: { type: string, enum: [PENDING_PAYMENT, SUBMITTED, UPHELD, REJECTED] }
+            paymentId: { type: [string, 'null'], format: uuid }
+            decidedAt: { type: [string, 'null'], format: date-time }
+
+    Revision:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          properties:
+            revisionNo: { type: integer }
+            normVersionId: { type: string, format: uuid }
+            reason: { type: string }
+            publishAt: { type: string, format: date-time }
+            status: { type: string, examples: [SCHEDULED, PUBLISHED] }
+            meritHash: { type: string }
+            candidates: { type: integer }
+            changed: { type: [integer, 'null'] }
+            publishedAt: { type: [string, 'null'], format: date-time }
+
+    RevisionScheduled:
+      type: object
+      properties:
+        revisionId: { type: string, format: uuid }
+        revisionNo: { type: integer }
+        publishAt: { type: string, format: date-time }
+        candidates: { type: integer }
+        changed: { type: integer, description: Only for corrections. }
+        meritHash: { type: string }
+
+    ResultDocument:
+      type: object
+      description: Per-candidate result document for one revision.
+      properties:
+        applicationNo: { type: string }
+        name: { type: string }
+        revisionNo: { type: integer }
+        reason: { type: string }
+        raw: { type: number }
+        normalised: { type: number }
+        rank: { type: integer }
+        correct: { type: integer }
+        wrong: { type: integer }
+        blank: { type: integer }
+        selectedFor: { type: [string, 'null'] }
+        provisionalRaw: { type: [number, 'null'] }
+        keyChanges: {}
+        previous:
+          type: [object, 'null']
+          properties:
+            revisionNo: { type: integer }
+            raw: { type: number }
+            normalised: { type: number }
+            rank: { type: integer }
+            selectedFor: { type: [string, 'null'] }
+        trace:
+          type: object
+          description: Traceability to sheet image, key and normalisation version.
+          properties:
+            sheetId: { type: string, format: uuid }
+            imageKey: { type: string }
+            keyId: { type: string, format: uuid }
+            keyVersion: { type: integer }
+            scoreId: { type: string, format: uuid }
+            normVersionId: { type: string, format: uuid }
+            normVersion: { type: integer }
+
+    ResultLookup:
+      type: object
+      properties:
+        status: { type: string, const: PUBLISHED }
+        current: { $ref: '#/components/schemas/ResultDocument' }
+        revisions:
+          type: array
+          items:
+            type: object
+            properties:
+              revisionNo: { type: integer }
+              publishedAt: { type: string, format: date-time }
+              reason: { type: string }
+              raw: { type: number }
+              normalised: { type: number }
+              rank: { type: integer }
+              selectedFor: { type: [string, 'null'] }
+
+    MeritRow:
+      type: object
+      properties:
+        application_no: { type: string }
+        rank: { type: integer }
+        raw: { type: number }
+        normalised: { type: number }
+        wrong: { type: integer }
+        department_id: { type: [string, 'null'] }
