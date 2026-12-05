@@ -3,6 +3,7 @@ import { gunzipSync } from 'node:zlib';
 import { desc, eq, sql } from 'drizzle-orm';
 import { clock, emit, EVENT_TYPES, HttpError, logger, raiseAlert, redis, storage, type ResultPublishedV1 } from '@ph/common';
 import { cacheKey, db, pool } from './db';
+import { audiencePath } from './files';
 import { buildMerit, meritHash, meritRowId, type MeritRow } from './merit';
 import { departments, normImports, outbox, revisions } from './schema';
 
@@ -83,7 +84,7 @@ export async function scheduleRevision(o: { normVersionId?: string; publishAt: D
     return p;
   });
   const audience = prevRev ? changed : merit.map((m) => m.applicationNo);
-  const audienceKey = `results/audiences/${id}.json`;
+  const audienceKey = audiencePath(id);
   await storage.put(audienceKey, JSON.stringify(audience), 'application/json');
 
   await db.transaction(async (tx) => {
@@ -166,12 +167,12 @@ async function publishRevision(id: string) {
     const [rev] = await tx.select().from(revisions).where(eq(revisions.id, id)).for('update');
     if (!rev || rev.status !== 'SCHEDULED') return;
     await tx.update(revisions).set({ status: 'PUBLISHED', publishedAt: rev.publishAt }).where(eq(revisions.id, id));
-    const audience = JSON.parse((await storage.get(`results/audiences/${id}.json`)).toString()) as string[];
+    const audience = JSON.parse((await storage.get(audiencePath(id))).toString()) as string[];
     await emit<ResultPublishedV1>(tx, outbox, {
       type: EVENT_TYPES.ResultPublished,
       version: 1,
       aggregateId: id,
-      payload: { revisionId: id, revisionNo: rev.revisionNo, reason: rev.reason, publishedAt: rev.publishAt.toISOString(), audienceKey: `results/audiences/${id}.json`, audienceCount: audience.length, correction: rev.revisionNo > 1 },
+      payload: { revisionId: id, revisionNo: rev.revisionNo, reason: rev.reason, publishedAt: rev.publishAt.toISOString(), audienceKey: audiencePath(id), audienceCount: audience.length, correction: rev.revisionNo > 1 },
     });
     const prev = await tx.execute(sql`select id from results.revisions where status = 'PUBLISHED' and revision_no < ${rev.revisionNo} order by revision_no desc limit 1`);
     const prevId = (prev.rows[0] as any)?.id;

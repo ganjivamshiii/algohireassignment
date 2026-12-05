@@ -167,7 +167,7 @@ if (pm.response.code === 201) {
 **The photo is mandatory.** An application is complete only when the fee is settled (PAID/WAIVED)
 **and** a photo is uploaded; only complete applications go into the snapshot, get a seat and an admit
 card. A fee-settled applicant without a photo is left out (and counted in a `registration.incomplete`
-alert). Response `{id, photoKey, photoVersion}` where `id` is the applicant. Candidates do this with
+alert). Response `{id, photoFile, photoVersion}` where `id` is the applicant. Candidates do this with
 their own token; admin is used here so the step runs without a second login. 404 when registration
 was already closed and no applicant was created above.
 """, token="adminToken",

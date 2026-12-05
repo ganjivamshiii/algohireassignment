@@ -20,7 +20,7 @@ import {
 } from '@ph/common';
 import { db, SCHEMA } from './db';
 import { verifySignature } from './gateway';
-import { photoKeyFor } from './photo';
+import { photoFileFor, photoPath } from './files';
 import { applySignal, auditPayments, startPayment } from './payments';
 import { applicants, outbox, payments, refunds, snapshots } from './schema';
 import { config } from './db';
@@ -106,7 +106,8 @@ app.post('/applicants/:id/photo', async (req, res) => {
   if (!canSeeApplicant(req.principal, req.params.id, ['admin'])) throw new HttpError(403, 'forbidden');
   const { imageBase64, contentType = 'image/png' } = req.body ?? {};
   if (typeof imageBase64 !== 'string' || imageBase64.length < 10) throw new HttpError(400, 'imageBase64 required');
-  const ext = PHOTO_EXT[contentType];
+  // hasOwn: user input must not match inherited keys such as 'constructor'.
+  const ext = Object.hasOwn(PHOTO_EXT, contentType) ? PHOTO_EXT[contentType] : undefined;
   if (!ext) throw new HttpError(400, 'contentType must be image/png or image/jpeg');
   const bytes = Buffer.from(imageBase64, 'base64');
   if (bytes.length > PHOTO_MAX_BYTES) throw new HttpError(400, `photo is ${(bytes.length / 1048576).toFixed(1)} MB; the limit is 2 MB`);
@@ -115,19 +116,20 @@ app.post('/applicants/:id/photo', async (req, res) => {
   const result = await db.transaction(async (tx) => {
     const [a] = await tx.select().from(applicants).where(eq(applicants.id, req.params.id)).for('update');
     if (!a) throw new HttpError(404, 'not found');
-    const photoKey = photoKeyFor(a.id, bytes, ext);
+    const photoFile = photoFileFor(a.id, bytes, ext);
     // Same image sent again (a client retry): nothing changes, so no new version and no card reissue.
-    if (photoKey === a.photoKey) return { id: a.id, photoKey, photoVersion: a.photoVersion };
+    if (photoFile === a.photoFile) return { id: a.id, photoFile, photoVersion: a.photoVersion };
     const photoVersion = a.photoVersion + 1;
-    await storage.put(photoKey, bytes, contentType);
-    await tx.update(applicants).set({ photoKey, photoVersion }).where(eq(applicants.id, a.id));
+    await storage.put(photoPath(photoFile), bytes, contentType);
+    await tx.update(applicants).set({ photoFile, photoVersion }).where(eq(applicants.id, a.id));
     await emit<ApplicantPhotoUpdatedV1>(tx, outbox, {
       type: EVENT_TYPES.ApplicantPhotoUpdated,
       version: 1,
       aggregateId: a.id,
-      payload: { applicantId: a.id, photoKey, photoVersion },
+      // Other services get the full path: they must not know how registration lays out its files.
+      payload: { applicantId: a.id, photoKey: photoPath(photoFile), photoVersion },
     });
-    return { id: a.id, photoKey, photoVersion };
+    return { id: a.id, photoFile, photoVersion };
   });
   res.json(result);
 });

@@ -2,6 +2,7 @@ import {
   CreateBucketCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  DeleteObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -46,6 +47,10 @@ export const storage = {
   async get(key: string): Promise<Buffer> {
     const out = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
     return Buffer.from(await out.Body!.transformToByteArray());
+  },
+
+  async remove(key: string): Promise<void> {
+    await s3.send(new DeleteObjectCommand({ Bucket, Key: key }));
   },
 
   async exists(key: string): Promise<boolean> {

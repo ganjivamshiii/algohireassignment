@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
 import { logger, rng, seededUuid, storage } from '@ph/common';
 import { config, db, pool } from './db';
-import { photoKeyFor, placeholderPhoto } from './photo';
+import { photoFileFor, photoPath } from './files';
+import { placeholderPhoto } from './photo';
 
 const FIRST = ['Aarav', 'Vihaan', 'Ananya', 'Diya', 'Arjun', 'Kavya', 'Rohan', 'Meera', 'Sai', 'Lakshmi', 'Ravi', 'Priya', 'Kiran', 'Divya', 'Manoj', 'Sneha', 'Venkat', 'Pooja', 'Rahul', 'Swathi'];
 const LAST = ['Reddy', 'Rao', 'Sharma', 'Naidu', 'Kumar', 'Iyer', 'Patel', 'Gupta', 'Varma', 'Das', 'Singh', 'Nair', 'Joshi', 'Menon', 'Chowdary'];
@@ -48,17 +49,17 @@ export async function seedApplicants(count: number, seed: number) {
       cols.applied.push(appliedAt);
       const image = placeholderPhoto(cols.no[cols.no.length - 1]!);
       cols.image.push(image);
-      cols.photo.push(photoKeyFor(id, image, 'png'));
+      cols.photo.push(photoFileFor(id, image, 'png'));
       if (paid) {
         pay.id.push(seededUuid(0xb2, n));
         pay.applicant.push(id);
         pay.at.push(appliedAt);
       }
     }
-    await uploadPhotos(cols.photo, cols.image);
+    await uploadPhotos(cols.photo.map(photoPath), cols.image);
     await pool.query(
       `insert into registration.applicants
-         (id, application_no, name, dob, phone, email, district_prefs, pwd, needs_scribe, fee_waiver, fee_status, applied_at, photo_key, photo_version)
+         (id, application_no, name, dob, phone, email, district_prefs, pwd, needs_scribe, fee_waiver, fee_status, applied_at, photo_file, photo_version)
        select id, no, name, dob, phone, email, array[p1, p2, p3], pwd, scribe, waiver, fee, applied, photo, 1
        from unnest($1::uuid[], $2::text[], $3::text[], $4::date[], $5::text[], $6::text[], $7::smallint[], $8::smallint[],
                    $9::smallint[], $10::bool[], $11::bool[], $12::bool[], $13::text[], $14::timestamptz[], $15::text[])

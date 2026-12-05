@@ -1,40 +1,10 @@
 // Scenario 19: a real-size photo goes through nginx like a browser's would; a retry, an oversize file and a fake are handled.
-import { randomBytes } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
-import { call, urls, waitFor } from '../client';
+import { storage } from '@ph/common';
+import { call, sleep, urls, waitFor } from '../client';
+import { noisePng } from '../png';
 import { expectEq, type Report } from '../report';
 
 type Ctx = { seed: number; admin: string };
-
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-const crc32 = (b: Buffer) => {
-  let c = 0xffffffff;
-  for (const x of b) c = CRC_TABLE[(c ^ x) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-};
-const chunk = (type: string, data: Buffer) => {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length);
-  const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(td));
-  return Buffer.concat([len, td, crc]);
-};
-
-// Random pixels don't compress, so the file is as big as a phone photo (w*h*3 bytes).
-function noisePng(w: number, h: number): Buffer {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr.set([8, 2, 0, 0, 0], 8);
-  const rows = Buffer.alloc(h * (1 + w * 3));
-  for (let y = 0; y < h; y++) randomBytes(w * 3).copy(rows, y * (1 + w * 3) + 1);
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
-}
 
 const viaWeb = (service: string, path: string) => `${urls.web}/api/${service}${path}`;
 
@@ -63,11 +33,11 @@ export async function scenario19(r: Report, ctx: Ctx) {
   const first = await upload(photo);
   expectEq(r, 'real-size photo accepted through nginx (no 413)', first.status, 200);
   expectEq(r, 'photo version moved on by one', first.body.photoVersion, startVersion + 1);
-  r.check('photo stored under registration/photos/<uuid>.png', /^registration\/photos\/[0-9a-f-]{36}\.png$/.test(first.body.photoKey ?? ''), first.body.photoKey);
+  r.check('photo stored as <uuid>.png (the folder is added by code, not stored)', /^[0-9a-f-]{36}\.png$/.test(first.body.photoFile ?? ''), first.body.photoFile);
 
   const retry = await upload(photo);
   expectEq(r, 'the same photo sent again is accepted', retry.status, 200);
-  expectEq(r, 'a retry lands on the same file', retry.body.photoKey, first.body.photoKey);
+  expectEq(r, 'a retry lands on the same file', retry.body.photoFile, first.body.photoFile);
   expectEq(r, 'a retry does not create a new version', retry.body.photoVersion, first.body.photoVersion);
 
   const big = await upload(noisePng(1000, 1000));
@@ -78,9 +48,11 @@ export async function scenario19(r: Report, ctx: Ctx) {
   expectEq(r, 'a non-image labelled image/png is refused', fake.status, 400);
   const gif = await upload(photo, 'image/gif');
   expectEq(r, 'an unsupported type is refused', gif.status, 400);
+  const sneaky = await upload(photo, 'constructor');
+  expectEq(r, "a built-in name as contentType ('constructor') is a clean 400, not a crash", sneaky.status, 400);
 
   const after = (await call('GET', viaWeb('registration', `/applicants/${who.id}`), { token })).body;
-  expectEq(r, 'refused uploads left the current photo untouched', after.photoKey, first.body.photoKey);
+  expectEq(r, 'refused uploads left the current photo untouched', after.photoFile, first.body.photoFile);
 
   const card = await waitFor('admit card reissued with the new photo', async () => {
     const c = (await call('GET', viaWeb('allocation', `/applicants/${who.id}/admit-card`), { token })).body;
@@ -88,4 +60,46 @@ export async function scenario19(r: Report, ctx: Ctx) {
   }, 120_000, 1000);
   r.step(`card version ${before.version} → ${card.version}`);
   expectEq(r, 'exactly one reissue for one real photo change (the retry caused none)', card.version, before.version + 1);
+
+  await missingPhotoFile(r, ctx, people.slice(1100));
+}
+
+// A photo whose file has vanished from storage must block only that card, once, and not the rest of its chunk.
+async function missingPhotoFile(r: Report, ctx: Ctx, people: any[]) {
+  const pick: { id: string; applicationNo: string; version: number }[] = [];
+  for (const p of people) {
+    if (pick.length >= 20) break;
+    const c = (await call('GET', `${urls.allocation}/applicants/${p.id}/admit-card`, { token: ctx.admin })).body;
+    if (c.state === 'READY') pick.push({ id: p.id, applicationNo: p.applicationNo, version: c.version });
+  }
+  // A chunk is printed in applicant-id order, so the victim is the very first card: the worst place for it.
+  pick.sort((a, b) => (a.id < b.id ? -1 : 1));
+  const victim = pick[0]!;
+  const detail = (await call('GET', `${urls.registration}/applicants/${victim.id}`, { token: ctx.admin })).body;
+  await storage.remove(`registration/photos/${detail.photoFile}`);
+  r.step(`photo file of ${victim.applicationNo} deleted from storage; its row still points at it`);
+
+  const run = (await call('POST', `${urls.allocation}/_test/admit-cards/backlog`, { token: ctx.admin, body: { applicantIds: pick.map((p) => p.id) } })).body;
+  r.step(`re-print run of ${run.total} cards in one chunk, ${victim.applicationNo} first`);
+  const done = await waitFor('re-print run finished', async () => {
+    const s = (await call('GET', `${urls.allocation}/admin/admit-cards/runs/${run.id}`, { token: ctx.admin })).body;
+    return s.status === 'DONE' ? s : undefined;
+  }, 120_000, 1000);
+  expectEq(r, 'the run finishes instead of staying RUNNING', done.status, 'DONE');
+  expectEq(r, 'every other card in the chunk was printed', done.counts.GENERATED ?? 0, pick.length - 1);
+  expectEq(r, 'only the card with the missing file is blocked', done.counts.BLOCKED_NO_PHOTO ?? 0, 1);
+  const blockedCard = (await call('GET', `${urls.allocation}/applicants/${victim.id}/admit-card`, { token: ctx.admin })).body;
+  expectEq(r, 'the candidate sees BLOCKED with a reason', blockedCard.state, 'BLOCKED');
+
+  // Several sweeps (every 20 s) pass; the alert must not repeat.
+  await sleep(50_000);
+  const alerts = (await call('GET', `${urls.allocation}/_ops/alerts`, { token: ctx.admin })).body as { kind: string; message: string }[];
+  expectEq(r, 'the operator is alerted exactly once', alerts.filter((a) => a.kind === 'admitcard.blocked_no_photo' && a.message.includes(victim.applicationNo)).length, 1);
+
+  await call('POST', `${urls.registration}/applicants/${victim.id}/photo`, { token: ctx.admin, body: { imageBase64: noisePng(60, 75).toString('base64'), contentType: 'image/png' } });
+  const fixed = await waitFor('blocked card printed after a new photo', async () => {
+    const c = (await call('GET', `${urls.allocation}/applicants/${victim.id}/admit-card`, { token: ctx.admin })).body;
+    return c.state === 'READY' ? c : undefined;
+  }, 120_000, 1000);
+  expectEq(r, 'a new photo unblocks the same card (no extra version)', fixed.version, victim.version);
 }

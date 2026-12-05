@@ -569,7 +569,7 @@ paths:
         application is complete only when the fee is settled (PAID/WAIVED) and a photo is
         uploaded; only complete applications get a seat and an admit card. PNG or JPEG only, at most
         2 MB decoded; the file header must match `contentType`. Each new image is stored as
-        `registration/photos/<uuid>.<ext>` (never overwritten) and emits ApplicantPhotoUpdated so
+        `registration/photos/<uuid>.<ext>` (never overwritten; the row keeps only `<uuid>.<ext>`) and emits ApplicantPhotoUpdated so
         allocation re-issues the admit card. The uuid is derived from (applicant, image bytes), so
         sending the same image again returns the current photo unchanged: no new version, no reissue.
         Concurrent uploads are serialised by a row lock.
@@ -597,7 +597,7 @@ paths:
                 type: object
                 properties:
                   id: { type: string, format: uuid, description: The applicant's id. }
-                  photoKey: { type: string, examples: [registration/photos/e2a0c7d4-1b9f-5c3e-a8d2-6f4b0e91c357.png] }
+                  photoFile: { type: string, examples: [e2a0c7d4-1b9f-5c3e-a8d2-6f4b0e91c357.png], description: File name only; registration adds its folder. }
                   photoVersion: { type: integer }
         '400':
           description: imageBase64 missing, contentType not image/png or image/jpeg, file header does not match contentType, or over 2 MB decoded.
@@ -2520,7 +2520,7 @@ components:
             needsScribe: { type: boolean }
             feeWaiver: { type: boolean }
             feeStatus: { type: string, enum: [UNPAID, PAID, WAIVED] }
-            photoKey: { type: [string, 'null'], description: Null until a photo is uploaded; the application is incomplete without one. }
+            photoFile: { type: [string, 'null'], description: 'File name of the current photo (`<uuid>.png|jpg`). Null until a photo is uploaded; the application is incomplete without one.' }
             photoVersion: { type: integer }
             appliedAt: { type: string, format: date-time }
 
@@ -2679,7 +2679,6 @@ components:
               applicationNo: { type: string }
               shiftId: { type: integer }
               centreCode: { type: string }
-              imageKey: { type: string }
               createdAt: { type: string, format: date-time }
               applicantId: { type: string, format: uuid }
 

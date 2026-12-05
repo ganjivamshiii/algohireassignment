@@ -34,7 +34,7 @@ export const applicants = schema.table(
     needsScribe: boolean('needs_scribe').notNull().default(false),
     feeWaiver: boolean('fee_waiver').notNull().default(false),
     feeStatus: text('fee_status').notNull().default('UNPAID'),
-    photoKey: text('photo_key'),
+    photoFile: text('photo_file'),
     photoVersion: integer('photo_version').notNull().default(0),
     appliedAt: timestamp('applied_at', { withTimezone: true }).notNull(),
   }),
@@ -87,7 +87,6 @@ export const refunds = schema.table('refunds', entity({
 
 // Its existence is what marks registration as closed.
 export const snapshots = schema.table('snapshots', entity({
-  key: text('key').notNull(),
   sha256: text('sha256').notNull(),
   count: integer('count').notNull(),
 }));

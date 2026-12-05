@@ -1,0 +1,1 @@
+ALTER TABLE "allocation"."admit_cards" DROP COLUMN "pdf_key";

@@ -145,7 +145,6 @@ export const admitCards = schema.table(
     runId: uuid('run_id'),
     chunkNo: integer('chunk_no'),
     photoVersion: integer('photo_version'),
-    pdfKey: text('pdf_key'),
     qrToken: text('qr_token').notNull().unique(),
     generatedAt: timestamp('generated_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),

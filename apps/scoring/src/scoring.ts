@@ -16,6 +16,7 @@ import {
   type NormalisationCompletedV1,
 } from '@ph/common';
 import { db, NORMALISE_QUEUE, pool, RESCORE_CHUNK, SCORING_QUEUE, SHIFTS } from './db';
+import { normalisationSnapshotPath, sheetImagePath } from './files';
 import { enqueueScore } from './ingest';
 import { keyItems, keyVersion, latestKey } from './keys';
 import { normalisationVersions, outbox, processes, rescoreRuns, scores, sheets } from './schema';
@@ -191,7 +192,7 @@ export async function runNormalisation(processId: string) {
   }
   const rows = (
     await pool.query(
-      `select s.id as sheet_id, s.application_no, s.shift_id, s.image_key, s.responses, sc.id as score_id, sc.raw::float8 as raw,
+      `select s.id as sheet_id, s.application_no, s.shift_id, s.responses, sc.id as score_id, sc.raw::float8 as raw,
               sc.correct, sc.wrong, sc.blank, prov.raw::float8 as provisional_raw
        from scoring.scores sc
        join scoring.sheets s on s.id = sc.sheet_id
@@ -227,7 +228,8 @@ export async function runNormalisation(processId: string) {
     applicationNo: r.application_no,
     shiftId: r.shift_id,
     sheetId: r.sheet_id,
-    imageKey: r.image_key,
+    // Full path in the published file: results must not need to know scoring's storage layout.
+    imageKey: sheetImagePath(r.sheet_id),
     scoreId: r.score_id,
     keyId: keys.find((k) => k.shiftId === r.shift_id)!.keyId,
     keyVersion: keys.find((k) => k.shiftId === r.shift_id)!.version,
@@ -244,14 +246,14 @@ export async function runNormalisation(processId: string) {
   const id = randomUUID();
   const body = gzipSync(Buffer.from(out.map((o) => JSON.stringify(o)).join('\n')));
   const sha = sha256(body);
-  const snapshotKey = `scoring/normalisation-snapshots/${id}.ndjson.gz`;
+  const snapshotKey = normalisationSnapshotPath(id);
   await storage.put(snapshotKey, body, 'application/gzip');
 
   await db.transaction(async (tx) => {
     // The snapshot was uploaded before this tx; a crash here leaves an orphan object but no published version.
     const v = (await tx.execute(sql`select coalesce(max(version), 0) + 1 as v from scoring.normalisation_versions`)).rows[0] as any;
     const version = Number(v.v);
-    await tx.insert(normalisationVersions).values({ id, version, keys, stats: statsJson, reason: proc.reason, candidates: out.length, snapshotKey, sha256: sha, createdAt: await clock.now() });
+    await tx.insert(normalisationVersions).values({ id, version, keys, stats: statsJson, reason: proc.reason, candidates: out.length, sha256: sha, createdAt: await clock.now() });
     for (let i = 0; i < out.length; i += 10_000) {
       const part = out.slice(i, i + 10_000);
       await tx.execute(sql`

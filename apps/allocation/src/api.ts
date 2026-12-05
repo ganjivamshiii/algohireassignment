@@ -100,7 +100,7 @@ app.get('/verify/admit-card/:token', async (req, res) => {
 });
 
 app.post('/_test/admit-cards/backlog', testOnly, requireRole('admin'), async (req, res) => {
-  res.status(202).json(await rerenderCards({ limit: req.body?.limit, exclude: req.body?.exclude }));
+  res.status(202).json(await rerenderCards({ limit: req.body?.limit, exclude: req.body?.exclude, only: req.body?.applicantIds }));
 });
 
 app.post('/admin/centres/:code/cancel', requireRole('admin'), async (req, res) => {
@@ -143,6 +143,7 @@ app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
     select c.applicant_id as "applicantId" from allocation.admit_cards c join allocation.seat_assignments sa on sa.id = c.assignment_id
     where c.status <> 'REVOKED' and sa.status <> 'ACTIVE'`);
   // Brief: every admit card carries a photo. A generated card must record the photo version it printed.
+  const blockedCards = await q(sql`select applicant_id as "applicantId" from allocation.admit_cards where status = 'BLOCKED_NO_PHOTO'`);
   const cardWithoutPhoto = await q(sql`
     select applicant_id as "applicantId" from allocation.admit_cards where status = 'GENERATED' and coalesce(photo_version, 0) < 1`);
   const check = (rows: any[]) => ({ ok: rows.length === 0, violations: rows.slice(0, 20), count: rows.length });
@@ -159,6 +160,7 @@ app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
     nobodySeatedAtCancelledCentre: check(seatedAtCancelled),
     liveCardMatchesCurrentSeat: check(cardForOldSeat),
     cards_everyCardHasPhoto: check(cardWithoutPhoto),
+    cards_noneBlockedWithoutPhoto: check(blockedCards),
   });
 });
 

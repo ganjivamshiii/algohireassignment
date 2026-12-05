@@ -1,10 +1,11 @@
 // Scenarios 5 and 6: urgent photo change and status polling during a bulk run; a re-render backlog keeps the queue deep.
+// A fresh random photo each run, so re-running on the same stack is still a real change.
 import { call, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
+import { noisePng } from '../png';
 import { ensureCommitted } from './s02-allocation';
 
 type Ctx = { seed: number; admin: string };
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 async function ensureCards(admin: string) {
   const run = (await call('POST', `${urls.allocation}/admin/admit-cards/runs`, { token: admin })).body;
@@ -42,7 +43,7 @@ export async function scenario05(r: Report, ctx: Ctx) {
   const backlog = (await call('POST', `${urls.allocation}/_test/admit-cards/backlog`, { token: ctx.admin, body: { exclude: [target.id] } })).body;
   r.step(`bulk backlog: ${backlog.total} cards in ${backlog.chunks} chunks queued at bulk priority`);
   const t0 = Date.now();
-  const photo = await call('POST', `${urls.registration}/applicants/${target.id}/photo`, { token: ctx.admin, body: { imageBase64: PNG, contentType: 'image/png' } });
+  const photo = await call('POST', `${urls.registration}/applicants/${target.id}/photo`, { token: ctx.admin, body: { imageBase64: noisePng(8, 10).toString('base64'), contentType: 'image/png' } });
   r.step(`candidate uploads a new photo (version ${photo.body.photoVersion})`);
 
   const fresh = await waitFor('urgent card ready', async () => {

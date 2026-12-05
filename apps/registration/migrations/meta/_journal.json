@@ -8,6 +8,20 @@
       "when": 1796475130327,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796498240541,
+      "tag": "0001_photo_file",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796498252804,
+      "tag": "0002_drop_stored_paths",
+      "breakpoints": true
     }
   ]
 }

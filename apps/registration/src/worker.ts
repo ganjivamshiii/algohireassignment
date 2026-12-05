@@ -14,6 +14,7 @@ import {
   type RegistrationClosedV1,
 } from '@ph/common';
 import { db, SCHEMA } from './db';
+import { photoPath, snapshotPath } from './files';
 import { afterCommit, handlers } from './consumers';
 import { enqueueRefund, executeRefund, reconcile, REFUND_QUEUE, sweep } from './payments';
 import { applicants, outbox, snapshots } from './schema';
@@ -55,7 +56,7 @@ if (which.includes('snapshot')) {
       const batch = await db
         .select()
         .from(applicants)
-        .where(and(gt(applicants.id, cursor), inArray(applicants.feeStatus, ['PAID', 'WAIVED']), isNotNull(applicants.photoKey)))
+        .where(and(gt(applicants.id, cursor), inArray(applicants.feeStatus, ['PAID', 'WAIVED']), isNotNull(applicants.photoFile)))
         .orderBy(asc(applicants.id))
         .limit(10_000);
       if (batch.length === 0) break;
@@ -71,7 +72,7 @@ if (which.includes('snapshot')) {
             needsScribe: a.needsScribe,
             appliedAt: a.appliedAt.toISOString(),
             phone: a.phone,
-            photoKey: a.photoKey,
+            photoKey: photoPath(a.photoFile!),
             photoVersion: a.photoVersion,
           }),
         );
@@ -82,17 +83,17 @@ if (which.includes('snapshot')) {
     const [{ n: noPhoto }] = (await db
       .select({ n: sql<number>`count(*)::int` })
       .from(applicants)
-      .where(and(inArray(applicants.feeStatus, ['PAID', 'WAIVED']), isNull(applicants.photoKey)))) as { n: number }[];
+      .where(and(inArray(applicants.feeStatus, ['PAID', 'WAIVED']), isNull(applicants.photoFile)))) as { n: number }[];
     if (noPhoto > 0) {
       await raiseAlert('registration.incomplete', `${noPhoto} fee-settled applicants have no photo and were left out of the snapshot`, { noPhoto });
     }
     const body = gzipSync(Buffer.from(lines.join('\n')));
     const sha256 = createHash('sha256').update(body).digest('hex');
     const id = randomUUID();
-    const key = `registration/snapshots/${id}.ndjson.gz`;
+    const key = snapshotPath(id);
     await storage.put(key, body, 'application/gzip');
     await db.transaction(async (tx) => {
-      await tx.insert(snapshots).values({ id, key, sha256, count: lines.length, createdAt: await clock.now() });
+      await tx.insert(snapshots).values({ id, sha256, count: lines.length, createdAt: await clock.now() });
       await emit<RegistrationClosedV1>(tx, outbox, {
         type: EVENT_TYPES.RegistrationClosed,
         version: 1,

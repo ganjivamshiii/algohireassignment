@@ -1,11 +1,6 @@
 // Every admit card needs a photo, so seeded applicants get a deterministic PNG (node:zlib only, no image lib);
 // the same seed always yields the same bytes.
 import { deflateSync } from 'node:zlib';
-import { hashUuid, sha256 } from '@ph/common';
-
-// Named by (applicant, image bytes): a retried upload of the same image maps to the same file.
-export const photoKeyFor = (applicantId: string, bytes: Buffer, ext: string) =>
-  `registration/photos/${hashUuid(`${applicantId}:${sha256(bytes)}`)}.${ext}`;
 
 const W = 120;
 const H = 150;

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { clock, getQueue, hashUuid, HttpError, PermanentError, PRIORITY, raiseAlert, readSheet, sha256, storage } from '@ph/common';
 import { db, INGEST_QUEUE, SCORING_QUEUE } from './db';
+import { sheetImagePath } from './files';
 import { candidates, rejectedImages, sheetConflicts, sheets, uploadBatches, uploadItems } from './schema';
 
 // Every upload step is idempotent and resumable, and sheets are content-addressed by sha256, so hub retries
@@ -39,7 +40,7 @@ export async function receiveSheet(batchId: string, sheetNo: number, body: Buffe
   const sha = sha256(body);
   if (sha !== expected) throw new HttpError(422, 'checksum mismatch: incomplete or damaged transfer, resend');
   // The sheet's id comes from its bytes, so a re-uploaded image lands on the same file and the same row.
-  const imageKey = `scoring/omr-sheets/${hashUuid(sha)}.svg`;
+  const imageKey = sheetImagePath(hashUuid(sha));
   if (!(await storage.exists(imageKey))) await storage.put(imageKey, body, 'image/svg+xml');
   const [ins] = await db
     .insert(uploadItems)
@@ -49,7 +50,7 @@ export async function receiveSheet(batchId: string, sheetNo: number, body: Buffe
   // A repeat upload hits the conflict, so fetch the existing item to return the same id.
   const item =
     ins ?? (await db.select({ id: uploadItems.id }).from(uploadItems).where(and(eq(uploadItems.batchId, batchId), eq(uploadItems.sheetNo, sheetNo))))[0];
-  await getQueue(INGEST_QUEUE).add('ingest', { sha, imageKey }, { jobId: `ingest-${sha}` });
+  await getQueue(INGEST_QUEUE).add('ingest', { sha }, { jobId: `ingest-${sha}` });
   return { id: item?.id ?? null, batchId, sheetNo, sha256: sha };
 }
 
@@ -64,7 +65,9 @@ export async function completeBatch(batchId: string) {
 
 // A DIFFERENT image for an already-scanned candidate is a conflict: alerted and never scored, since we can't
 // tell which sheet is genuine. Corrupt images fail permanently; unreadable ones go to human review.
-export async function ingest(sha: string, imageKey: string) {
+export async function ingest(sha: string) {
+  const id = hashUuid(sha);
+  const imageKey = sheetImagePath(id);
   const [already] = await db.select({ id: sheets.id }).from(sheets).where(eq(sheets.sha256, sha));
   if (already) return { sheetId: already.id, duplicate: true };
   const [rejected] = await db.select().from(rejectedImages).where(eq(rejectedImages.sha256, sha));
@@ -72,7 +75,7 @@ export async function ingest(sha: string, imageKey: string) {
 
   const read = readSheet(await storage.get(imageKey));
   if (read.kind === 'corrupt') {
-    await db.insert(rejectedImages).values({ sha256: sha, imageKey, reason: read.reason, createdAt: await clock.now() }).onConflictDoNothing();
+    await db.insert(rejectedImages).values({ sha256: sha, reason: read.reason, createdAt: await clock.now() }).onConflictDoNothing();
     await raiseAlert('scan.corrupt_image', `corrupt sheet image ${sha.slice(0, 12)}: ${read.reason}`, { sha, imageKey });
     throw new PermanentError(`corrupt image: ${read.reason}`);
   }
@@ -83,13 +86,11 @@ export async function ingest(sha: string, imageKey: string) {
     await raiseAlert('scan.conflicting_sheet', `second, different sheet for ${read.applicationNo}; not scored`, { existing: existing.sha256, sha });
     return { conflict: true };
   }
-  const id = hashUuid(sha);
   await db
     .insert(sheets)
     .values({
       id,
       sha256: sha,
-      imageKey,
       applicationNo: read.applicationNo,
       shiftId: read.shiftId,
       centreCode: read.centreCode,
@@ -98,7 +99,9 @@ export async function ingest(sha: string, imageKey: string) {
       readBy: read.kind === 'read' ? 'MACHINE' : null,
       createdAt: await clock.now(),
     })
-    .onConflictDoNothing();
+    // Only an identical image is a harmless repeat. A second sheet for the same candidate must raise, so the retry
+    // takes the conflict path above instead of being silently dropped.
+    .onConflictDoNothing({ target: sheets.sha256 });
   if (read.kind === 'read') await enqueueScore(id);
   return { sheetId: id, status: read.kind === 'read' ? 'READ' : 'NEEDS_REVIEW' };
 }
@@ -111,7 +114,7 @@ export async function enqueueScore(sheetId: string, suffix = '') {
 export async function reviewQueue(limit: number) {
   const r = await db.execute(sql`
     select s.id, s.application_no as "applicationNo", s.shift_id as "shiftId", s.centre_code as "centreCode",
-           s.image_key as "imageKey", s.created_at as "createdAt", c.id as "applicantId"
+           s.created_at as "createdAt", c.id as "applicantId"
     from scoring.sheets s left join scoring.candidates c on c.application_no = s.application_no
     where s.read_status = 'NEEDS_REVIEW' order by s.created_at limit ${limit}`);
   const total = (await db.execute(sql`select count(*)::int as n from scoring.sheets where read_status = 'NEEDS_REVIEW'`)).rows[0] as any;

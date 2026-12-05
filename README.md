@@ -18,6 +18,8 @@ docker compose up -d --build                 # every service, worker, store, bro
 docker compose run --rm runner all           # all 19 scenarios end to end (about 45 min), with an invariant check after each
 ```
 
+**Upgrading a stack created before 6 Dec 2026:** run `docker compose down -v` once. The initial `0000` migrations were rewritten before release (uuid ids, outbox `seq`), so an older database can't be upgraded in place. Every schema change since then is a new numbered migration (`0001`, `0002`, …) and upgrades an existing database without data loss.
+
 | What | Where |
 |---|---|
 | **Web UI** (React + Vite + Tailwind + shadcn/ui) | http://localhost:8080 |

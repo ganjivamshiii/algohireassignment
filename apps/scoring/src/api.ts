@@ -5,6 +5,7 @@ import { db, SCHEMA } from './db';
 import { applicantIdOf, batchState, completeBatch, openBatch, receiveSheet, reviewQueue, submitReview } from './ingest';
 import { keyItemRows, keyVersion, latestKey, publishFinalKeys } from './keys';
 import { decide, decisionsAsKeyChanges, fileObjection, objectionSummary } from './objections';
+import { sheetImagePath } from './files';
 import { normalisationVersions, objections, processes, sheets } from './schema';
 import { completeness, recordAttendance, startProcess } from './scoring';
 
@@ -56,10 +57,10 @@ app.get('/admin/sheets/:id/image', requireRole('admin', 'expert'), async (req, r
   const [s] = await db.select().from(sheets).where(eq(sheets.id, String(req.params.id)));
   if (!s) throw new HttpError(404, 'not found');
   if (req.query.raw) {
-    res.type('image/svg+xml').send(await storage.get(s.imageKey));
+    res.type('image/svg+xml').send(await storage.get(sheetImagePath(s.id)));
     return;
   }
-  res.json({ id: s.id, applicantId: await applicantIdOf(s.applicationNo), url: await storage.signedUrl(s.imageKey) });
+  res.json({ id: s.id, applicantId: await applicantIdOf(s.applicationNo), url: await storage.signedUrl(sheetImagePath(s.id)) });
 });
 
 app.post('/admin/review/:id', requireRole('admin', 'expert'), async (req, res) => {
@@ -159,7 +160,7 @@ app.get('/candidates/:applicationNo/sheet', async (req, res) => {
     from scoring.scores sc join scoring.answer_keys k on k.id = sc.key_id where sc.sheet_id = ${s.id} order by k.version`);
   // Fallback to the caller's own token: own() already proved this sheet is theirs.
   const applicantId = (await applicantIdOf(no)) ?? (req.principal?.role === 'candidate' ? (req.principal.applicantId ?? null) : null);
-  res.json({ id: s.id, applicantId, applicationNo: no, shiftId: s.shiftId, readStatus: s.readStatus, readBy: s.readBy, flag: s.flag, responses: s.responses, imageUrl: await storage.signedUrl(s.imageKey), scores: sc.rows });
+  res.json({ id: s.id, applicantId, applicationNo: no, shiftId: s.shiftId, readStatus: s.readStatus, readBy: s.readBy, flag: s.flag, responses: s.responses, imageUrl: await storage.signedUrl(sheetImagePath(s.id)), scores: sc.rows });
 });
 
 // Audit: nothing lost, nothing scored twice, one sheet per candidate, every mark traceable to image + key.
@@ -181,7 +182,7 @@ app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
   const untraceable = await q(sql`
     select n.application_no as "applicationNo" from scoring.normalised_scores n
     left join scoring.scores sc on sc.id = n.score_id left join scoring.sheets s on s.id = sc.sheet_id
-    where s.image_key is null or sc.key_id is null limit 20`);
+    where s.id is null or sc.key_id is null limit 20`);
   const refundsOwed = await q(sql`select id from scoring.objections where status = 'UPHELD' and payment_id is null`);
   res.json({
     inv4_noSheetLost: check(lost),

@@ -81,7 +81,6 @@ export const uploadItems = schema.table(
 
 export const rejectedImages = schema.table('rejected_images', entity({
   sha256: text('sha256').notNull().unique(),
-  imageKey: text('image_key').notNull(),
   reason: text('reason').notNull(),
 }));
 
@@ -97,7 +96,6 @@ export const sheets = schema.table(
   'sheets',
   entity({
     sha256: text('sha256').notNull().unique(),
-    imageKey: text('image_key').notNull(),
     applicationNo: text('application_no').notNull().unique(),
     shiftId: smallint('shift_id').notNull(),
     centreCode: text('centre_code').notNull(),
@@ -192,7 +190,6 @@ export const normalisationVersions = schema.table('normalisation_versions', enti
   stats: jsonb('stats').notNull(),
   reason: text('reason').notNull(),
   candidates: integer('candidates').notNull(),
-  snapshotKey: text('snapshot_key').notNull(),
   sha256: text('sha256').notNull(),
 }));
 

@@ -15,6 +15,7 @@ import {
   type Tx,
 } from '@ph/common';
 import { CARD_CHUNK, CARD_QUEUE, db, PUBLIC_BASE_URL, URGENT_CARD_QUEUE } from './db';
+import { cardPdfPath } from './files';
 import { renderAdmitCard } from './pdf';
 import { admitCards, cardRuns, outbox } from './schema';
 
@@ -66,19 +67,23 @@ export async function processChunk(runId: string, chunkNo: number) {
   const ids = await db.execute(sql`
     select id from allocation.admit_cards where run_id = ${runId} and chunk_no = ${chunkNo} and status = 'QUEUED' order by applicant_id`);
   let made = 0;
-  const noPhoto: string[] = [];
+  let blocked = 0;
+  let failed: unknown;
   for (const r of ids.rows as { id: string }[]) {
+    // One bad card must not hold up the rest of the chunk: note the failure and carry on.
     try {
-      if ((await generateCard(r.id)) === 'generated') made++;
+      const out = await generateCard(r.id);
+      if (out === 'generated') made++;
+      if (out === 'blocked') blocked++;
     } catch (e) {
-      // One candidate without a photo must not hold up the other 499 in the chunk.
-      if (!(e instanceof MissingPhoto)) throw e;
-      noPhoto.push(e.applicationNo);
+      failed ??= e;
+      logger.warn({ cardId: r.id, err: (e as Error).message }, 'admit card failed; the rest of the chunk continues');
     }
   }
-  if (noPhoto.length) await raiseAlert('admitcard.missing_photo', `${noPhoto.length} admit cards not issued: no photo on file`, { runId, chunkNo, applicationNos: noPhoto.slice(0, 50) });
   await finishRunIfDone(runId);
-  return { chunkNo, generated: made, rows: ids.rows.length, missingPhoto: noPhoto.length };
+  // Only the failed cards are still QUEUED, so the job's retry redoes just those.
+  if (failed) throw failed;
+  return { chunkNo, generated: made, rows: ids.rows.length, blocked };
 }
 
 // Single conditional UPDATE: whichever chunk finishes last flips the run to DONE, no coordination needed.
@@ -92,16 +97,19 @@ async function finishRunIfDone(runId: string) {
 // Retried when the card row isn't visible yet from this connection.
 export class CardNotReady extends Error {}
 
-// No photo on file: card stays QUEUED and an operator is alerted.
-export class MissingPhoto extends Error {
-  constructor(readonly applicationNo: string) {
-    super(`no photo on file for ${applicationNo}; admit card not issued`);
+// Only a missing object counts as "no photo"; any other storage error is transient and retried.
+async function readPhoto(key: string): Promise<Buffer | undefined> {
+  try {
+    return await storage.get(key);
+  } catch (e) {
+    if ((e as { name?: string }).name === 'NoSuchKey') return undefined;
+    throw e;
   }
 }
 
-// Idempotent (non-QUEUED is skipped); the PDF key is deterministic per (applicant, version),
+// Idempotent (non-QUEUED is skipped); the PDF is named by the card id,
 // so a crash after upload but before commit just overwrites the same object on retry.
-export async function generateCard(cardId: string): Promise<'generated' | 'skipped'> {
+export async function generateCard(cardId: string): Promise<'generated' | 'skipped' | 'blocked'> {
   return db.transaction(async (tx) => {
     const res = await tx.execute(sql`
       select c.id, c.applicant_id, c.version, c.qr_token, c.status,
@@ -125,11 +133,14 @@ export async function generateCard(cardId: string): Promise<'generated' | 'skipp
     }
     if (row.status !== 'QUEUED') return 'skipped';
 
-    // The brief requires a photo on every card. Registration only lets photo-complete applicants
-    // into the snapshot, so a missing one is a defect: refuse to print, leave the card QUEUED.
-    if (!row.photo_key) throw new MissingPhoto(row.application_no);
-    // A failed read throws too, so the job retries instead of printing a card with an empty box.
-    const photo = await storage.get(row.photo_key);
+    // The brief requires a photo on every card. With none on file (or its file gone from storage) this one card is
+    // parked as BLOCKED_NO_PHOTO: final until a new upload, so the run can finish and the alert fires once.
+    const photo = row.photo_key ? await readPhoto(row.photo_key) : undefined;
+    if (!photo) {
+      await tx.update(admitCards).set({ status: 'BLOCKED_NO_PHOTO' }).where(eq(admitCards.id, cardId));
+      await raiseAlert('admitcard.blocked_no_photo', `admit card for ${row.application_no} not issued: ${row.photo_key ? 'photo file missing from storage' : 'no photo on file'}`, { cardId, applicationNo: row.application_no, photoKey: row.photo_key });
+      return 'blocked';
+    }
     const pdf = await renderAdmitCard({
       applicationNo: row.application_no,
       name: row.name,
@@ -145,12 +156,11 @@ export async function generateCard(cardId: string): Promise<'generated' | 'skipp
       verifyUrl: `${PUBLIC_BASE_URL}/verify/admit-card/${row.qr_token}`,
       photo,
     });
-    const pdfKey = `allocation/admit-cards/${cardId}.pdf`;
-    await storage.put(pdfKey, pdf, 'application/pdf');
+    await storage.put(cardPdfPath(cardId), pdf, 'application/pdf');
     await chaosPoint('admitcard.after_upload');
     await tx
       .update(admitCards)
-      .set({ status: 'GENERATED', pdfKey, photoVersion: row.photo_version, generatedAt: await clock.now() })
+      .set({ status: 'GENERATED', photoVersion: row.photo_version, generatedAt: await clock.now() })
       .where(eq(admitCards.id, cardId));
     await emit<AdmitCardIssuedV1>(tx, outbox, {
       type: EVENT_TYPES.AdmitCardIssued,
@@ -171,12 +181,15 @@ export async function reissueCard(tx: Tx, applicantId: string, reason: string): 
     .where(and(eq(admitCards.applicantId, applicantId), sql`status <> 'REVOKED'`))
     .for('update');
   if (!live) return undefined;
-  if (live.status === 'QUEUED') {
+  if (live.status === 'QUEUED' || live.status === 'BLOCKED_NO_PHOTO') {
     // Not rendered yet, so no candidate holds it: re-point it at the current seat instead of
     // burning a version. Without this a relocated candidate would get a card for the old centre.
+    // A blocked card leaves its finished run and becomes an urgent card, which the sweep also covers.
     await tx.execute(sql`
-      update allocation.admit_cards set assignment_id = (
-        select id from allocation.seat_assignments where applicant_id = ${applicantId} and status = 'ACTIVE')
+      update allocation.admit_cards set status = 'QUEUED',
+        run_id = case when status = 'BLOCKED_NO_PHOTO' then null else run_id end,
+        chunk_no = case when status = 'BLOCKED_NO_PHOTO' then null else chunk_no end,
+        assignment_id = (select id from allocation.seat_assignments where applicant_id = ${applicantId} and status = 'ACTIVE')
       where id = ${live.id}`);
     return live.id;
   }
@@ -202,8 +215,9 @@ export async function reissueCard(tx: Tx, applicantId: string, reason: string): 
 }
 
 // Re-render without bumping version or QR token, so no card is invalidated and no message is sent.
-// `exclude` keeps one candidate out so scenario 5 can reissue theirs urgently over the backlog.
-export async function rerenderCards(opts: { limit?: number; exclude?: string[] } = {}) {
+// `exclude` keeps one candidate out so scenario 5 can reissue theirs urgently over the backlog;
+// `only` limits the run to given candidates (scenario 19).
+export async function rerenderCards(opts: { limit?: number; exclude?: string[]; only?: string[] } = {}) {
   const runId = randomUUID();
   const now = await clock.now();
   const exclude = opts.exclude ?? [];
@@ -213,6 +227,7 @@ export async function rerenderCards(opts: { limit?: number; exclude?: string[] }
       with pick as (
         select id, row_number() over (order by applicant_id) as rn from allocation.admit_cards
         where status = 'GENERATED' and not (applicant_id = any(${sql.param(exclude)}::uuid[]))
+          and (${opts.only ? sql`applicant_id = any(${sql.param(opts.only)}::uuid[])` : sql`true`})
         order by applicant_id limit ${opts.limit ?? 1_000_000})
       update allocation.admit_cards c set status = 'QUEUED', run_id = ${runId}, chunk_no = (p.rn - 1) / ${CARD_CHUNK}
       from pick p where c.id = p.id`);
@@ -247,13 +262,13 @@ export async function sweepCards() {
 // Download URL is short-lived; queue position is only an estimate for bulk runs.
 export async function cardStatus(applicantId: string) {
   const res = await db.execute(sql`
-    select id, assignment_id, version, status, run_id, chunk_no, pdf_key, qr_token, generated_at, revoke_reason
+    select id, assignment_id, version, status, run_id, chunk_no, qr_token, generated_at, revoke_reason
     from allocation.admit_cards where applicant_id = ${applicantId} order by version desc limit 1`);
   const c = res.rows[0] as any;
   if (!c) return { applicantId, state: 'NOT_SCHEDULED' as const };
   const ids = { id: c.id as string, applicantId, assignmentId: c.assignment_id as string };
   if (c.status === 'GENERATED') {
-    return { ...ids, state: 'READY' as const, version: c.version, generatedAt: c.generated_at, verifyToken: c.qr_token, downloadUrl: await storage.signedUrl(c.pdf_key) };
+    return { ...ids, state: 'READY' as const, version: c.version, generatedAt: c.generated_at, verifyToken: c.qr_token, downloadUrl: await storage.signedUrl(cardPdfPath(c.id)) };
   }
   if (c.status === 'QUEUED' && c.run_id) {
     const ahead = await db.execute(sql`
@@ -261,5 +276,6 @@ export async function cardStatus(applicantId: string) {
     return { ...ids, runId: c.run_id as string, state: 'QUEUED' as const, version: c.version, cardsAhead: (ahead.rows[0] as any).n };
   }
   if (c.status === 'QUEUED') return { ...ids, state: 'QUEUED' as const, version: c.version, cardsAhead: 0, priority: 'urgent' };
+  if (c.status === 'BLOCKED_NO_PHOTO') return { ...ids, state: 'BLOCKED' as const, version: c.version, reason: 'no usable photo on file; upload a photo to get the admit card' };
   return { ...ids, state: 'REVOKED' as const, version: c.version, reason: c.revoke_reason };
 }
