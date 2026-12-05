@@ -1,10 +1,13 @@
 import { sql } from 'drizzle-orm';
-import { logger, rng, seededUuid } from '@ph/common';
+import { logger, rng, seededUuid, storage } from '@ph/common';
 import { config, db, pool } from './db';
+import { photoKeyFor, placeholderPhoto } from './photo';
 
 const FIRST = ['Aarav', 'Vihaan', 'Ananya', 'Diya', 'Arjun', 'Kavya', 'Rohan', 'Meera', 'Sai', 'Lakshmi', 'Ravi', 'Priya', 'Kiran', 'Divya', 'Manoj', 'Sneha', 'Venkat', 'Pooja', 'Rahul', 'Swathi'];
 const LAST = ['Reddy', 'Rao', 'Sharma', 'Naidu', 'Kumar', 'Iyer', 'Patel', 'Gupta', 'Varma', 'Das', 'Singh', 'Nair', 'Joshi', 'Menon', 'Chowdary'];
 
+// Every applicant gets a first photo (no photo = incomplete, no admit card), uploaded before the row insert
+// so a row never points at a missing object.
 export async function seedApplicants(count: number, seed: number) {
   const existing = (await db.execute(sql`select count(*)::int as n from registration.applicants`)).rows[0] as { n: number };
   if (existing.n > 0) {
@@ -18,7 +21,7 @@ export async function seedApplicants(count: number, seed: number) {
     const cols = {
       id: [] as string[], no: [] as string[], name: [] as string[], dob: [] as string[], phone: [] as string[],
       email: [] as string[], p1: [] as number[], p2: [] as number[], p3: [] as number[], pwd: [] as boolean[], scribe: [] as boolean[],
-      waiver: [] as boolean[], fee: [] as string[], applied: [] as string[],
+      waiver: [] as boolean[], fee: [] as string[], applied: [] as string[], photo: [] as string[], image: [] as Buffer[],
     };
     const pay = { id: [] as string[], applicant: [] as string[], at: [] as string[] };
     for (let i = off; i < Math.min(count, off + BATCH); i++) {
@@ -43,20 +46,24 @@ export async function seedApplicants(count: number, seed: number) {
       cols.waiver.push(waiver);
       cols.fee.push(waiver ? 'WAIVED' : paid ? 'PAID' : 'UNPAID');
       cols.applied.push(appliedAt);
+      const image = placeholderPhoto(cols.no[cols.no.length - 1]!);
+      cols.image.push(image);
+      cols.photo.push(photoKeyFor(id, image, 'png'));
       if (paid) {
         pay.id.push(seededUuid(0xb2, n));
         pay.applicant.push(id);
         pay.at.push(appliedAt);
       }
     }
+    await uploadPhotos(cols.photo, cols.image);
     await pool.query(
       `insert into registration.applicants
-         (id, application_no, name, dob, phone, email, district_prefs, pwd, needs_scribe, fee_waiver, fee_status, applied_at)
-       select id, no, name, dob, phone, email, array[p1, p2, p3], pwd, scribe, waiver, fee, applied
+         (id, application_no, name, dob, phone, email, district_prefs, pwd, needs_scribe, fee_waiver, fee_status, applied_at, photo_key, photo_version)
+       select id, no, name, dob, phone, email, array[p1, p2, p3], pwd, scribe, waiver, fee, applied, photo, 1
        from unnest($1::uuid[], $2::text[], $3::text[], $4::date[], $5::text[], $6::text[], $7::smallint[], $8::smallint[],
-                   $9::smallint[], $10::bool[], $11::bool[], $12::bool[], $13::text[], $14::timestamptz[])
-         as t(id, no, name, dob, phone, email, p1, p2, p3, pwd, scribe, waiver, fee, applied)`,
-      [cols.id, cols.no, cols.name, cols.dob, cols.phone, cols.email, cols.p1, cols.p2, cols.p3, cols.pwd, cols.scribe, cols.waiver, cols.fee, cols.applied],
+                   $9::smallint[], $10::bool[], $11::bool[], $12::bool[], $13::text[], $14::timestamptz[], $15::text[])
+         as t(id, no, name, dob, phone, email, p1, p2, p3, pwd, scribe, waiver, fee, applied, photo)`,
+      [cols.id, cols.no, cols.name, cols.dob, cols.phone, cols.email, cols.p1, cols.p2, cols.p3, cols.pwd, cols.scribe, cols.waiver, cols.fee, cols.applied, cols.photo],
     );
     if (pay.id.length) {
       await pool.query(
@@ -69,4 +76,15 @@ export async function seedApplicants(count: number, seed: number) {
   }
   await db.execute(sql`select setval('registration.application_no_seq', ${count + 1})`);
   logger.info({ count }, 'applicants seeded');
+}
+
+// 32 in flight: fast enough for 20k small PNGs without flooding MinIO.
+async function uploadPhotos(keys: string[], images: Buffer[]) {
+  let next = 0;
+  await Promise.all(Array.from({ length: 32 }, async () => {
+    while (next < keys.length) {
+      const i = next++;
+      await storage.put(keys[i]!, images[i]!, 'image/png');
+    }
+  }));
 }

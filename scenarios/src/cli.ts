@@ -1,9 +1,4 @@
-/**
- * Scenario runner CLI: `list`, `scenario <ids...>`, `all`, or `invariants`, with
- * an optional `--seed`. Each scenario runs under a fresh trace id, is followed by
- * the full cross-service invariant sweep, and resets the platform clock afterwards.
- * Exit code is non-zero if any check fails.
- */
+// Each scenario runs under a fresh trace id, then the full invariant sweep; exit code is non-zero on any failed check.
 import { call, loginStaff, newTrace, urls, waitHealthy } from './client';
 import { checkAllInvariants } from './invariants';
 import { loadTest } from './load';
@@ -16,6 +11,7 @@ import { scenario12, scenario13, scenario14, scenario18 } from './scenarios/s-re
 import { scenario03 } from './scenarios/s03-centre-cancel';
 import { scenario05, scenario06 } from './scenarios/s05-cards-priority';
 import { scenario17 } from './scenarios/s17-event-versions';
+import { scenario19 } from './scenarios/s19-photo-upload';
 
 type Fn = (r: Report, ctx: { seed: number; admin: string }) => Promise<void>;
 const SCENARIOS: Record<string, { title: string; fn: Fn }> = {
@@ -25,6 +21,7 @@ const SCENARIOS: Record<string, { title: string; fn: Fn }> = {
   '3': { title: 'Centre cancelled after cards issued: relocate, reissue, notify once', fn: scenario03 },
   '5': { title: 'Photo changed during a bulk card run: the urgent reissue jumps the queue', fn: scenario05 },
   '6': { title: 'Card status checked under load during a bulk run', fn: scenario06 },
+  '19': { title: 'Real-size photo uploaded through the web front door; retry, oversize and fake files', fn: scenario19 },
   '7': { title: 'Scanning: upload breaks halfway and resumes; a batch uploaded twice', fn: scenario07 },
   '16': { title: 'Scanning: corrupt image does not block the queue; someone is told', fn: scenario16 },
   '8': { title: 'Scanning: 3,000 unreadable sheets go to human review; scoring carries on', fn: scenario08 },
@@ -39,11 +36,7 @@ const SCENARIOS: Record<string, { title: string; fn: Fn }> = {
   '18': { title: 'Merit list deleted and rebuilt identically from history', fn: scenario18 },
 };
 
-/**
- * Order for `all`. Integer-like object keys always iterate in numeric order in JS, so the
- * dependency order has to be explicit: cards exist before 3/5/6, objections are still open
- * for 17 (before the final key in 10), and results exist before 13/14/18.
- */
+// Explicit order because integer-like keys iterate numerically: cards before 3/5/6, objections open for 17, results before 13/14/18.
 const ORDER = ['1', '2', '4', '3', '5', '6', '7', '16', '8', '15', '9', '17', '11', '10', '12', '13', '14', '18'];
 
 const args = process.argv.slice(2);
@@ -65,7 +58,8 @@ async function run(id: string, admin: string): Promise<Report> {
   }
   console.log('  -- invariants --');
   await checkAllInvariants(r, admin);
-  await call('POST', `${urls.registration}/_test/clock`, { token: admin, body: { reset: true } });
+  // The platform clock is deliberately NOT reset between scenarios: real time never runs
+  // backwards, and rewinding it would hide results that were published at a future minute.
   return r;
 }
 

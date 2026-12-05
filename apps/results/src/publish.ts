@@ -3,23 +3,12 @@ import { gunzipSync } from 'node:zlib';
 import { desc, eq, sql } from 'drizzle-orm';
 import { clock, emit, EVENT_TYPES, HttpError, logger, raiseAlert, redis, storage, type ResultPublishedV1 } from '@ph/common';
 import { cacheKey, db, pool } from './db';
-import { buildMerit, meritHash, type MeritRow } from './merit';
+import { buildMerit, meritHash, meritRowId, type MeritRow } from './merit';
 import { departments, normImports, outbox, revisions } from './schema';
 
-/**
- * Results publication.
- *
- * A revision is a complete, immutable merit list built from one normalisation
- * version. It is computed and stored ahead of time as SCHEDULED, then flipped to
- * PUBLISHED by a 1s tick once publish_at passes, so the reveal itself is a tiny
- * transaction regardless of candidate count. Candidate lookups are pre-built per
- * revision and gated by visible_from, so nobody can see a result early.
- * Corrections are new revisions with a mandatory reason; candidates see the diff.
- * Department selection lists are pushed to department webhooks in strict
- * per-department sequence with retries.
- */
+// Revisions are immutable merit lists precomputed as SCHEDULED, then flipped to PUBLISHED by a 1s tick,
+// so the reveal is a tiny tx regardless of candidate count; lookups are gated by visible_from.
 
-/** Loads a normalisation snapshot and verifies its hash against what scoring announced. */
 export async function loadNormRows(normVersionId: string) {
   const [imp] = await db.select().from(normImports).where(eq(normImports.normVersionId, normVersionId));
   if (!imp) throw new HttpError(404, 'normalisation version not imported');
@@ -29,10 +18,9 @@ export async function loadNormRows(normVersionId: string) {
   return { imp, rows };
 }
 
-/** Joins scored rows with registration data (for DOB tie-breaks/names). Refuses if any scored candidate is unknown here. */
 async function computeMerit(normVersionId: string) {
   const { imp, rows } = await loadNormRows(normVersionId);
-  const dobs = new Map(((await pool.query('select application_no, dob::text as dob, name from results.candidates')).rows as any[]).map((r) => [r.application_no, r]));
+  const dobs = new Map(((await pool.query('select application_no, id, dob::text as dob, name from results.candidates')).rows as any[]).map((r) => [r.application_no, r]));
   const missing = rows.filter((r) => !dobs.has(r.applicationNo));
   if (missing.length) throw new HttpError(409, `${missing.length} scored candidates unknown to results; registration snapshot not imported?`);
   const depts = await db.select().from(departments);
@@ -43,11 +31,12 @@ async function computeMerit(normVersionId: string) {
   return { imp, rows, merit, hash: meritHash(merit), dobs };
 }
 
-/** Per-candidate result document: marks, rank, selection, the change vs previous revision, and full traceability to sheet/key/normalisation. */
-function lookupPayload(revisionNo: number, reason: string, imp: any, r: any, m: MeritRow, name: string, prev: any) {
+function lookupPayload(revisionId: string, revisionNo: number, reason: string, imp: any, r: any, m: MeritRow, c: { name: string; id: string }, prev: any) {
   return {
     applicationNo: r.applicationNo,
-    name,
+    applicantId: c.id,
+    name: c.name,
+    revisionId,
     revisionNo,
     reason,
     raw: r.raw,
@@ -59,17 +48,13 @@ function lookupPayload(revisionNo: number, reason: string, imp: any, r: any, m: 
     selectedFor: m.departmentId,
     provisionalRaw: r.provisionalRaw,
     keyChanges: r.keyChanges,
-    previous: prev ? { revisionNo: prev.revisionNo, raw: prev.raw, normalised: prev.normalised, rank: prev.rank, selectedFor: prev.selectedFor } : null,
+    previous: prev ? { revisionId: prev.revisionId, revisionNo: prev.revisionNo, raw: prev.raw, normalised: prev.normalised, rank: prev.rank, selectedFor: prev.selectedFor } : null,
     trace: { sheetId: r.sheetId, imageKey: r.imageKey, keyId: r.keyId, keyVersion: r.keyVersion, scoreId: r.scoreId, normVersionId: imp.normVersionId, normVersion: imp.version },
   };
 }
 
-/**
- * Precomputes revision N+1 and stores it SCHEDULED for `publishAt`. Only allowed
- * from FINAL keys. For a correction, the notification audience is only the
- * candidates whose outcome actually changed. The audience list is written to
- * object storage (it can be large) and referenced from the ResultPublished event.
- */
+// FINAL keys only. Corrections notify only candidates whose outcome changed; the audience list goes to
+// object storage (it can be large) and is referenced from ResultPublished.
 export async function scheduleRevision(o: { normVersionId?: string; publishAt: Date; reason: string; by: string }) {
   const [latestImp] = await db.select().from(normImports).orderBy(desc(normImports.version)).limit(1);
   const normVersionId = o.normVersionId ?? latestImp?.normVersionId;
@@ -92,13 +77,13 @@ export async function scheduleRevision(o: { normVersionId?: string; publishAt: D
   const reason = o.reason || 'result published';
   const changed: string[] = [];
   const payloads = merit.map((m) => {
-    const p = lookupPayload(revisionNo, reason, imp, byNo.get(m.applicationNo), m, dobs.get(m.applicationNo)!.name, prev.get(m.applicationNo));
+    const p = lookupPayload(id, revisionNo, reason, imp, byNo.get(m.applicationNo), m, dobs.get(m.applicationNo)!, prev.get(m.applicationNo));
     const pv = prev.get(m.applicationNo);
     if (!pv || pv.raw !== p.raw || pv.normalised !== p.normalised || pv.rank !== p.rank || pv.selectedFor !== p.selectedFor) changed.push(m.applicationNo);
     return p;
   });
   const audience = prevRev ? changed : merit.map((m) => m.applicationNo);
-  const audienceKey = `results/${id}/audience.json`;
+  const audienceKey = `results/audiences/${id}.json`;
   await storage.put(audienceKey, JSON.stringify(audience), 'application/json');
 
   await db.transaction(async (tx) => {
@@ -111,10 +96,10 @@ export async function scheduleRevision(o: { normVersionId?: string; publishAt: D
       const part = merit.slice(i, i + 5000);
       const pl = payloads.slice(i, i + 5000);
       await tx.execute(sql`
-        insert into results.merit (revision_id, application_no, rank, raw, normalised, wrong, department_id)
-        select ${id}, a, r, w, n, wr, d from unnest(${sql.param(part.map((m) => m.applicationNo))}::text[], ${sql.param(part.map((m) => m.rank))}::int[],
+        insert into results.merit (id, revision_id, application_no, rank, raw, normalised, wrong, department_id)
+        select i, ${id}, a, r, w, n, wr, d from unnest(${sql.param(part.map((m) => meritRowId(id, m.applicationNo)))}::uuid[], ${sql.param(part.map((m) => m.applicationNo))}::text[], ${sql.param(part.map((m) => m.rank))}::int[],
           ${sql.param(part.map((m) => m.raw))}::numeric[], ${sql.param(part.map((m) => m.normalised))}::numeric[], ${sql.param(part.map((m) => m.wrong))}::smallint[],
-          ${sql.param(part.map((m) => m.departmentId))}::text[]) as t(a, r, w, n, wr, d)`);
+          ${sql.param(part.map((m) => m.departmentId))}::text[]) as t(i, a, r, w, n, wr, d)`);
       await tx.execute(sql`
         insert into results.result_lookup (application_no, revision_no, visible_from, dob, payload)
         select a, ${revisionNo}, ${o.publishAt}, d::date, p::jsonb from unnest(${sql.param(part.map((m) => m.applicationNo))}::text[],
@@ -123,10 +108,9 @@ export async function scheduleRevision(o: { normVersionId?: string; publishAt: D
   });
   await warmCache(merit.map((m) => m.applicationNo));
   logger.info({ revisionNo, candidates: merit.length, changed: changed.length, publishAt: o.publishAt }, 'result revision scheduled');
-  return { revisionId: id, revisionNo, publishAt: o.publishAt, candidates: merit.length, changed: prevRev ? changed.length : undefined, meritHash: hash };
+  return { id, revisionNo, publishAt: o.publishAt, candidates: merit.length, changed: prevRev ? changed.length : undefined, meritHash: hash };
 }
 
-/** Preloads per-candidate lookup docs (all revisions) into Redis ahead of the result-day traffic spike. */
 export async function warmCache(applicationNos: string[]) {
   for (let i = 0; i < applicationNos.length; i += 2000) {
     const part = applicationNos.slice(i, i + 2000);
@@ -143,11 +127,8 @@ export async function warmCache(applicationNos: string[]) {
   }
 }
 
-/**
- * Candidate result read path: Redis first, DB fallback, and Redis failures are
- * tolerated (degrades to DB rather than erroring). Visibility is filtered at read
- * time against the platform clock, so cached future revisions stay hidden.
- */
+// Redis first, DB fallback: a Redis failure degrades to DB. Visibility is filtered at read time against the
+// platform clock, so cached future revisions stay hidden.
 export async function lookup(applicationNo: string) {
   let cached: any;
   try {
@@ -171,7 +152,6 @@ export async function lookup(applicationNo: string) {
   return { dob: cached.dob as string, visible };
 }
 
-/** Publishes every SCHEDULED revision whose time has come. Called every second by the results tick. */
 export async function publishDue() {
   const now = await clock.now();
   const due = await db.execute(sql`select id from results.revisions where status = 'SCHEDULED' and publish_at <= ${now}`);
@@ -179,29 +159,26 @@ export async function publishDue() {
   return due.rows.length;
 }
 
-/**
- * SCHEDULED -> PUBLISHED under a row lock (idempotent: concurrent ticks no-op).
- * In the same tx: emit ResultPublished and enqueue one department delivery per
- * department whose selection list changed vs the previous published revision.
- * publishedAt is set to the scheduled time, not wall time, so it's what was announced.
- */
+// Row lock makes concurrent ticks no-op. publishedAt is the scheduled time, not wall time, so it matches what was announced.
+// Emits ResultPublished and enqueues deliveries only for departments whose list changed, in the same tx.
 async function publishRevision(id: string) {
   await db.transaction(async (tx) => {
     const [rev] = await tx.select().from(revisions).where(eq(revisions.id, id)).for('update');
     if (!rev || rev.status !== 'SCHEDULED') return;
     await tx.update(revisions).set({ status: 'PUBLISHED', publishedAt: rev.publishAt }).where(eq(revisions.id, id));
-    const audience = JSON.parse((await storage.get(`results/${id}/audience.json`)).toString()) as string[];
+    const audience = JSON.parse((await storage.get(`results/audiences/${id}.json`)).toString()) as string[];
     await emit<ResultPublishedV1>(tx, outbox, {
       type: EVENT_TYPES.ResultPublished,
       version: 1,
       aggregateId: id,
-      payload: { revisionId: id, revisionNo: rev.revisionNo, reason: rev.reason, publishedAt: rev.publishAt.toISOString(), audienceKey: `results/${id}/audience.json`, audienceCount: audience.length, correction: rev.revisionNo > 1 },
+      payload: { revisionId: id, revisionNo: rev.revisionNo, reason: rev.reason, publishedAt: rev.publishAt.toISOString(), audienceKey: `results/audiences/${id}.json`, audienceCount: audience.length, correction: rev.revisionNo > 1 },
     });
     const prev = await tx.execute(sql`select id from results.revisions where status = 'PUBLISHED' and revision_no < ${rev.revisionNo} order by revision_no desc limit 1`);
     const prevId = (prev.rows[0] as any)?.id;
     const lists = await tx.execute(sql`
-      select department_id, json_agg(json_build_object('applicationNo', application_no, 'rank', rank) order by rank) as sel
-      from results.merit where revision_id = ${id} and department_id is not null group by department_id`);
+      select m.department_id, json_agg(json_build_object('applicationNo', m.application_no, 'rank', m.rank, 'applicantId', c.id) order by m.rank) as sel
+      from results.merit m left join results.candidates c on c.application_no = m.application_no
+      where m.revision_id = ${id} and m.department_id is not null group by m.department_id`);
     const prevLists = prevId
       ? new Map(((await tx.execute(sql`
           select department_id, json_agg(json_build_object('applicationNo', application_no, 'rank', rank) order by rank) as sel
@@ -209,42 +186,39 @@ async function publishRevision(id: string) {
       : new Map();
     const depts = await tx.select().from(departments);
     for (const d of depts) {
-      const sel = ((lists.rows as any[]).find((r) => r.department_id === d.id)?.sel ?? []) as { applicationNo: string; rank: number }[];
+      const sel = ((lists.rows as any[]).find((r) => r.department_id === d.id)?.sel ?? []) as { applicationNo: string; rank: number; applicantId: string | null }[];
       const before = (prevLists.get(d.id) ?? []) as { applicationNo: string; rank: number }[];
-      if (prevId && JSON.stringify(sel) === JSON.stringify(before)) continue;
+      // Change detection stays on (applicationNo, rank) so the added identity fields never trigger a delivery.
+      const listKey = (l: { applicationNo: string; rank: number }[]) => JSON.stringify(l.map((x) => [x.applicationNo, x.rank]));
+      if (prevId && listKey(sel) === listKey(before)) continue;
       const beforeSet = new Set(before.map((x) => x.applicationNo));
       const afterSet = new Set(sel.map((x) => x.applicationNo));
       const seq = Number(((await tx.execute(sql`select coalesce(max(seq), 0) + 1 as s from results.department_deliveries where department_id = ${d.id}`)).rows[0] as any).s);
       const payload = {
-        deliveryId: randomUUID(),
+        id: randomUUID(),
         departmentId: d.id,
         seq,
+        revisionId: id,
         revisionNo: rev.revisionNo,
         reason: rev.reason,
         publishedAt: rev.publishAt.toISOString(),
-        selections: sel,
+        selections: sel.map((x) => ({ applicationNo: x.applicationNo, rank: x.rank, applicantId: x.applicantId })),
         added: sel.filter((x) => !beforeSet.has(x.applicationNo)).map((x) => x.applicationNo),
         removed: before.filter((x) => !afterSet.has(x.applicationNo)).map((x) => x.applicationNo),
       };
       await tx.execute(sql`
         insert into results.department_deliveries (id, department_id, seq, revision_no, payload, status, next_attempt_at, created_at)
-        values (${payload.deliveryId}, ${d.id}, ${seq}, ${rev.revisionNo}, ${JSON.stringify(payload)}::jsonb, 'PENDING', ${rev.publishAt}, ${await clock.now()})`);
+        values (${payload.id}, ${d.id}, ${seq}, ${rev.revisionNo}, ${JSON.stringify(payload)}::jsonb, 'PENDING', ${rev.publishAt}, ${await clock.now()})`);
     }
   });
 }
 
-/** HMAC-SHA256 signature header so departments can verify deliveries came from us. */
 export function signPayload(secret: string, body: string) {
   return 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 }
 
-/**
- * Webhook delivery to departments. Strict per-department ordering: a delivery is
- * only attempted once every earlier seq for that department is delivered, so a
- * department can never apply revision N+1 before N. Failures back off
- * exponentially (10s doubling, capped at 1h) and alert on the 5th attempt.
- * At-least-once: departments dedupe on x-ph-delivery-id / x-ph-seq.
- */
+// Strict per-department order: a delivery waits for all earlier seqs, so N+1 never lands before N.
+// Backoff 10s doubling to 1h, alert on 5th attempt; at-least-once, departments dedupe on the delivery id (payload id / x-ph-delivery-id) or seq.
 export async function deliverDue() {
   const now = await clock.now();
   const due = await db.execute(sql`
@@ -282,12 +256,7 @@ export async function deliverDue() {
   return due.rows.length;
 }
 
-/**
- * Disaster-recovery / audit tool: recomputes a revision's merit from its
- * normalisation snapshot. If the hash differs from what was published, it alerts
- * and changes nothing; if it matches, it rewrites the derived merit and lookup
- * rows and re-warms the cache.
- */
+// On hash mismatch it alerts and changes nothing; on match it rewrites derived rows and re-warms the cache.
 export async function rebuildMerit(revisionNo: number) {
   const [rev] = await db.select().from(revisions).where(eq(revisions.revisionNo, revisionNo));
   if (!rev) throw new HttpError(404, 'no such revision');
@@ -296,7 +265,7 @@ export async function rebuildMerit(revisionNo: number) {
   const matches = hash === rev.meritHash;
   if (!matches) {
     await raiseAlert('results.rebuild_mismatch', `rebuilt merit for revision ${revisionNo} does not match the published hash`);
-    return { revisionNo, matches, rebuiltHash: hash, publishedHash: rev.meritHash };
+    return { revisionId: rev.id, revisionNo, matches, rebuiltHash: hash, publishedHash: rev.meritHash };
   }
   const prev = new Map<string, any>();
   if (prevRev) {
@@ -309,12 +278,12 @@ export async function rebuildMerit(revisionNo: number) {
     await tx.execute(sql`delete from results.result_lookup where revision_no = ${revisionNo}`);
     for (let i = 0; i < merit.length; i += 5000) {
       const part = merit.slice(i, i + 5000);
-      const pl = part.map((m) => lookupPayload(revisionNo, rev.reason, imp, byNo.get(m.applicationNo), m, dobs.get(m.applicationNo)!.name, prev.get(m.applicationNo)));
+      const pl = part.map((m) => lookupPayload(rev.id, revisionNo, rev.reason, imp, byNo.get(m.applicationNo), m, dobs.get(m.applicationNo)!, prev.get(m.applicationNo)));
       await tx.execute(sql`
-        insert into results.merit (revision_id, application_no, rank, raw, normalised, wrong, department_id)
-        select ${rev.id}, a, r, w, n, wr, d from unnest(${sql.param(part.map((m) => m.applicationNo))}::text[], ${sql.param(part.map((m) => m.rank))}::int[],
+        insert into results.merit (id, revision_id, application_no, rank, raw, normalised, wrong, department_id)
+        select i, ${rev.id}, a, r, w, n, wr, d from unnest(${sql.param(part.map((m) => meritRowId(rev.id, m.applicationNo)))}::uuid[], ${sql.param(part.map((m) => m.applicationNo))}::text[], ${sql.param(part.map((m) => m.rank))}::int[],
           ${sql.param(part.map((m) => m.raw))}::numeric[], ${sql.param(part.map((m) => m.normalised))}::numeric[], ${sql.param(part.map((m) => m.wrong))}::smallint[],
-          ${sql.param(part.map((m) => m.departmentId))}::text[]) as t(a, r, w, n, wr, d)`);
+          ${sql.param(part.map((m) => m.departmentId))}::text[]) as t(i, a, r, w, n, wr, d)`);
       await tx.execute(sql`
         insert into results.result_lookup (application_no, revision_no, visible_from, dob, payload)
         select a, ${revisionNo}, ${rev.publishAt}, d::date, p::jsonb from unnest(${sql.param(part.map((m) => m.applicationNo))}::text[],
@@ -322,5 +291,5 @@ export async function rebuildMerit(revisionNo: number) {
     }
   });
   await warmCache(merit.map((m) => m.applicationNo));
-  return { revisionNo, matches, rows: merit.length, meritHash: hash };
+  return { revisionId: rev.id, revisionNo, matches, rows: merit.length, meritHash: hash };
 }

@@ -4,11 +4,7 @@ import { sql } from 'drizzle-orm';
 import { EVENT_TYPES, PermanentError, storage, type AdmitCardIssuedV1, type EventHandler, type RegistrationClosedV1, type ResultPublishedV1 } from '@ph/common';
 import { createNotifications } from './notify';
 
-/**
- * Notifications' inbound events: import phone contacts from the registration
- * snapshot, and turn ResultPublished / admit-card re-issues into queued messages.
- * Rows are only created here; sending happens asynchronously via dispatch().
- */
+// Handlers only create rows; sending is asynchronous via dispatch().
 export const handlers: Record<string, EventHandler> = {
   [EVENT_TYPES.RegistrationClosed]: {
     version: 1,
@@ -20,7 +16,7 @@ export const handlers: Record<string, EventHandler> = {
       for (let i = 0; i < rows.length; i += 10_000) {
         const part = rows.slice(i, i + 10_000);
         await tx.execute(sql`
-          insert into notifications.contacts (application_no, applicant_id, phone)
+          insert into notifications.contacts (application_no, id, phone)
           select * from unnest(${sql.param(part.map((r) => r.applicationNo))}::text[], ${sql.param(part.map((r) => r.id))}::uuid[], ${sql.param(part.map((r) => r.phone ?? ''))}::text[])
           on conflict (application_no) do update set phone = excluded.phone where excluded.phone <> ''`);
       }
@@ -44,7 +40,7 @@ export const handlers: Record<string, EventHandler> = {
       const p = event.payload as AdmitCardIssuedV1;
       // First issue is announced with the bulk run; only re-issues warrant a personal SMS.
       if (p.reason === 'initial') return;
-      const c = (await tx.execute(sql`select application_no from notifications.contacts where applicant_id = ${p.applicantId}`)).rows[0] as any;
+      const c = (await tx.execute(sql`select application_no from notifications.contacts where id = ${p.applicantId}`)).rows[0] as any;
       if (!c) return;
       await createNotifications(tx, [c.application_no], 'ADMIT_CARD', `v${p.version}`, 'SMS', () => `ParikshaHub: your admit card was reissued (version ${p.version}, ${p.reason}). Download the new one; the old card is no longer valid.`);
     },

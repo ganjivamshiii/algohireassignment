@@ -5,11 +5,7 @@ import { db, SHIFTS } from './db';
 import { answerKeyItems, answerKeys } from './schema';
 import type { KeyItem } from './score';
 
-/**
- * Answer keys per shift. Keys are immutable and versioned: every change
- * (objection outcome, final publication) inserts a new version, so any past
- * score can be reproduced from the key version it was computed with.
- */
+// Keys are immutable and versioned so any past score can be reproduced from the key version it used.
 
 // Safe to cache forever per process because a key id's items never change.
 const itemCache = new Map<string, KeyItem[]>();
@@ -24,7 +20,13 @@ export async function keyItems(keyId: string): Promise<KeyItem[]> {
   return items;
 }
 
-/** Highest version for the shift; accepts a tx so callers can read it under their own lock. */
+// Uncached and with row ids, for API responses; scoring uses the cached keyItems.
+export async function keyItemRows(keyId: string) {
+  const rows = await db.select().from(answerKeyItems).where(eq(answerKeyItems.keyId, keyId)).orderBy(answerKeyItems.q);
+  return rows.map((r) => ({ id: r.id, q: r.q, accepted: r.accepted, dropped: r.dropped }));
+}
+
+// Accepts a tx so callers can read the version under their own lock.
 export async function latestKey(shiftId: number, tx: Tx | typeof db = db) {
   const [k] = await tx.select().from(answerKeys).where(eq(answerKeys.shiftId, shiftId)).orderBy(desc(answerKeys.version)).limit(1);
   return k;
@@ -41,7 +43,6 @@ export interface KeyChange {
   dropped?: boolean;
 }
 
-/** Writes a full key version (header + all items) inside the caller's tx. */
 export async function insertKey(tx: Tx, shiftId: number, version: number, status: string, reason: string, items: KeyItem[]) {
   const id = randomUUID();
   await tx.insert(answerKeys).values({ id, shiftId, version, status, reason, createdAt: await clock.now() });
@@ -49,12 +50,8 @@ export async function insertKey(tx: Tx, shiftId: number, version: number, status
   return id;
 }
 
-/**
- * Turns every shift's current key into a FINAL version with the given changes
- * applied. All shifts succeed or none do. The advisory lock serialises
- * concurrent publish requests (one_final_key_per_shift is the DB backstop); once
- * FINAL exists, objections are closed (see objections.ts).
- */
+// All shifts succeed or none do; the advisory lock serialises concurrent publishes
+// (one_final_key_per_shift is the DB backstop). Once FINAL exists, objections close.
 export async function publishFinalKeys(changes: Record<string, KeyChange[]>, reason: string) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(4242)`);
@@ -80,7 +77,7 @@ export async function publishFinalKeys(changes: Record<string, KeyChange[]>, rea
   });
 }
 
-/** Seeds a deterministic provisional (v1) key per shift; no-op if any keys exist. */
+// No-op if any keys exist, so seeding is safe on every boot.
 export async function seedKeys(seed: number) {
   const n = (await db.execute(sql`select count(*)::int as n from scoring.answer_keys`)).rows[0] as { n: number };
   if (n.n > 0) return;

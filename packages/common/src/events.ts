@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
-/**
- * Wire format for every integration event. The envelope is stable across
- * services; only `payload` varies by `type` + `version`.
- */
+// The envelope is stable across services; only `payload` varies by type + version.
 
-/** `eventId` is the idempotency key used by consumer inboxes; `aggregateId` identifies the entity the event is about. */
+// eventId is the consumer-inbox idempotency key; aggregateId is the entity the event is about.
 export interface EventEnvelope<P = Record<string, unknown>> {
   eventId: string;
   type: string;
@@ -17,7 +14,7 @@ export interface EventEnvelope<P = Record<string, unknown>> {
   payload: P;
 }
 
-/** Assigns a fresh eventId; call once per logical event, never on retry. */
+// Call once per logical event, never on retry, or the inbox cannot dedupe.
 export function makeEnvelope<P>(e: {
   type: string;
   version: number;

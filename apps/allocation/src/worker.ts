@@ -3,11 +3,7 @@ import { flushAfterCommit, handlers } from './consumers';
 import { ALLOCATION_QUEUE, db, SCHEMA } from './db';
 import { executeRun } from './runs';
 
-/**
- * Allocation worker: consumes inbound events and executes allocation runs.
- * Runs are processed one at a time with a 10-minute lock so a long computation
- * isn't mistaken for a stalled job and picked up by a second worker.
- */
+// 10-minute lock so a long run isn't mistaken for a stalled job and picked up by a second worker.
 const consumer = startEventConsumer({ service: 'allocation', schema: SCHEMA, db, handlers, concurrency: 4 });
 consumer.on('completed', () => void flushAfterCommit());
 

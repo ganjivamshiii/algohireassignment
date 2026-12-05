@@ -1,15 +1,12 @@
-/**
- * Scenario 17: two versions of an event live side by side.
- *
- * Registration starts publishing FeePaid v2 (paise + structured purpose) while scoring's
- * handler still declares v1. Payments made before and after the switch must all be applied
- * exactly once, with nobody misreading a payload, and nothing dead-lettered.
- */
+// Scenario 17: FeePaid v2 published while scoring still declares v1; every payment applied once, none dead-lettered.
 import { call, loginCandidate, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
 
 type Ctx = { seed: number; admin: string };
-const DECIDED_REJECTED_Q = 5;
+// Already decided REJECTED by scenario 9 (so nothing is left undecided and no refund counts move),
+// but never filed on by scenario 9, so every objection here is new and needs a new payment.
+const DECIDED_REJECTED_Q = 35;
+const ROLLBACK_Q = 25;
 
 async function setPublishVersion(admin: string, version: number | null) {
   await call('POST', `${urls.registration}/_test/contracts/publish-version`, { token: admin, body: { type: 'registration.FeePaid', version } });
@@ -39,14 +36,20 @@ export async function scenario17(r: Report, ctx: Ctx) {
 
   const fileAndPay = async (c: (typeof candidates)[number]) => {
     const o = await call('POST', `${urls.scoring}/objections`, { token: c.token, body: { q: DECIDED_REJECTED_Q, claimedAnswer: 'A' } });
+    if (o.body.status !== 'PENDING_PAYMENT') throw new Error(`objection ${o.body.id} was not new (${o.body.status})`);
     const pay = await call('POST', `${urls.registration}/applicants/${c.applicantId}/payments`, { token: c.token, body: { objectionId: o.body.id } });
-    await call('POST', `${urls.gateway}/orders/${pay.body.paymentId}/pay`, { body: { result: 'SUCCESS' } });
-    return { objectionId: o.body.id as string, paymentId: pay.body.paymentId as string, token: c.token };
+    await call('POST', `${urls.gateway}/orders/${pay.body.id}/pay`, { body: { result: 'SUCCESS' } });
+    return { objectionId: o.body.id as string, paymentId: pay.body.id as string, token: c.token };
   };
 
   await setPublishVersion(ctx.admin, 1);
   const first = await Promise.all(candidates.slice(0, 15).map(fileAndPay));
-  r.step('15 objection fees paid while registration publishes FeePaid v1');
+  // FeePaid's version is chosen when the gateway's (delayed) callback is applied, so switch only once all 15 have landed.
+  await waitFor('first 15 payments applied while v1 is published', async () => {
+    const ps = await Promise.all(first.map((x) => call('GET', `${urls.registration}/payments/${x.paymentId}`, { token: ctx.admin }).then((y) => y.body)));
+    return ps.every((p) => p.status === 'SUCCESS') ? ps : undefined;
+  }, 60_000, 500);
+  r.step('15 objection fees paid and applied while registration publishes FeePaid v1');
   await setPublishVersion(ctx.admin, 2);
   const second = await Promise.all(candidates.slice(15).map(fileAndPay));
   r.step(`${second.length} more paid after registration switched to FeePaid v2; scoring's handler still declares v1`);
@@ -64,9 +67,9 @@ export async function scenario17(r: Report, ctx: Ctx) {
 
   await setPublishVersion(ctx.admin, 1);
   const third = await Promise.all(candidates.slice(0, 5).map(async (c) => {
-    const o = await call('POST', `${urls.scoring}/objections`, { token: c.token, body: { q: DECIDED_REJECTED_Q + 10, claimedAnswer: 'B' } });
+    const o = await call('POST', `${urls.scoring}/objections`, { token: c.token, body: { q: ROLLBACK_Q, claimedAnswer: 'B' } });
     const pay = await call('POST', `${urls.registration}/applicants/${c.applicantId}/payments`, { token: c.token, body: { objectionId: o.body.id } });
-    await call('POST', `${urls.gateway}/orders/${pay.body.paymentId}/pay`, { body: { result: 'SUCCESS' } });
+    await call('POST', `${urls.gateway}/orders/${pay.body.id}/pay`, { body: { result: 'SUCCESS' } });
     return { objectionId: o.body.id as string, token: c.token };
   }));
   await waitFor('rollback to v1 also applied', async () => {

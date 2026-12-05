@@ -1,7 +1,4 @@
-/**
- * Stops/starts docker-compose services by label, so scenarios can take whole
- * services down (e.g. scoring during result publication) and bring them back.
- */
+// Stops/starts compose services by label so scenarios can take a whole service down and bring it back.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 

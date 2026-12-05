@@ -1,11 +1,10 @@
 import { QUESTIONS, type Responses } from '@ph/common';
 
-/**
- * Pure scoring maths: marking scheme, per-question change explanation for
- * candidates, and z-score normalisation across shifts. No I/O, unit tested.
- */
+// Pure maths, no I/O, so it is unit tested in isolation.
 
-/** One answer-key entry. `accepted` can hold several options (after an objection); a dropped question awards full marks to everyone. */
+
+// A dropped question awards full marks to everyone; `accepted` may hold several options after an objection.
+
 export interface KeyItem {
   q: number;
   accepted: string[];
@@ -20,10 +19,8 @@ export interface ScoreBreakdown {
   droppedAwarded: number;
 }
 
-/**
- * Marking scheme: +1 correct, -0.25 wrong, 0 blank, +1 for dropped questions.
- * Accumulated in integer quarter-marks so the total is exact (no float drift).
- */
+// Accumulated in integer quarter-marks so totals are exact, with no float drift.
+
 export function scoreSheet(responses: Responses, key: KeyItem[]): ScoreBreakdown {
   if (key.length !== QUESTIONS) throw new Error(`key must have ${QUESTIONS} items`);
   let quarters = 0;
@@ -52,7 +49,8 @@ export function scoreSheet(responses: Responses, key: KeyItem[]): ScoreBreakdown
 
 export type QuestionOutcome = 'correct' | 'wrong' | 'blank' | 'dropped';
 
-/** Lists only questions whose key changed between two key versions, with the mark impact for this candidate's answer. */
+// Only questions whose key changed between versions, so candidates see just what moved their marks.
+
 export function explainChange(responses: Responses, before: KeyItem[], after: KeyItem[]) {
   const outcome = (item: KeyItem, r: string | undefined): QuestionOutcome =>
     item.dropped ? 'dropped' : !r || r === '-' ? 'blank' : item.accepted.includes(r) ? 'correct' : 'wrong';
@@ -79,7 +77,8 @@ export function explainChange(responses: Responses, before: KeyItem[], after: Ke
   return changes;
 }
 
-/** Population (not sample) mean and SD. */
+// Population (not sample) statistics: the cohort is the whole population.
+
 export function stats(values: number[]) {
   const n = values.length;
   if (n === 0) return { n: 0, mean: 0, sd: 0 };
@@ -88,11 +87,10 @@ export function stats(values: number[]) {
   return { n, mean, sd: Math.sqrt(variance) };
 }
 
-/**
- * Maps a raw score onto the all-shift distribution: z-score within its shift,
- * rescaled by the overall mean/SD, rounded to 2dp. This removes the advantage of
- * sitting an easier shift. A zero-SD shift maps everyone to the overall mean.
- */
+// Z-score within shift, rescaled by overall mean/SD, so an easier shift gives no advantage.
+
+// A zero-SD shift maps everyone to the overall mean.
+
 export function normalise(raw: number, shift: { mean: number; sd: number }, overall: { mean: number; sd: number }): number {
   const z = shift.sd === 0 ? 0 : (raw - shift.mean) / shift.sd;
   return Math.round((z * overall.sd + overall.mean) * 100) / 100;

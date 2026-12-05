@@ -1,16 +1,11 @@
 import { createHash } from 'node:crypto';
 
-/**
- * Simulated OMR (optical mark recognition) sheet format. A sheet is an SVG with a
- * human-visible bubble grid plus a checksummed JSON "machine layer" in <metadata>,
- * which is what the reader actually parses. Shared by the scan-hub simulator
- * (render) and the scoring service (read).
- */
+// The SVG's JSON machine layer in <metadata> (checksummed) is what the reader parses; the bubble grid is for humans.
 
 export const QUESTIONS = 150;
 export const OPTIONS = ['A', 'B', 'C', 'D'] as const;
 export type Option = (typeof OPTIONS)[number];
-/** One char per question: 'A'..'D', or '-' for unattempted. */
+// 'A'..'D' per question, or '-' for unattempted.
 export type Responses = string;
 
 export interface SheetData {
@@ -23,7 +18,7 @@ export interface SheetData {
 
 const checksum = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 
-/** Illegible sheets drop responses from the machine layer and render faint bubbles, forcing manual review. */
+// Illegible sheets drop responses from the machine layer and render faint bubbles, forcing manual review.
 export function renderSheet(d: SheetData): string {
   const layer = JSON.stringify({
     applicationNo: d.applicationNo,
@@ -52,11 +47,8 @@ export type ReadResult =
   | { kind: 'unreadable'; applicationNo: string; shiftId: number; centreCode: string }
   | { kind: 'corrupt'; reason: string };
 
-/**
- * Parses a scanned sheet. `corrupt` = we can't trust or identify it at all
- * (bad checksum/identity); `unreadable` = identity is known but responses are
- * missing or malformed, so the sheet can be routed to manual handling.
- */
+// `corrupt` = untrusted or unidentifiable (bad checksum/identity); `unreadable` = identity known but responses
+// missing or malformed, so the sheet can be routed to manual handling.
 export function readSheet(bytes: Buffer): ReadResult {
   const text = bytes.toString('utf8');
   const m = /<metadata id="omr" data-check="([0-9a-f]{16})">([\s\S]*?)<\/metadata>/.exec(text);

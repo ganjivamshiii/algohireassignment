@@ -9,7 +9,7 @@ function seatsFor(spec: { district: number; centres: number; perShift: number; g
     for (let c = 0; c < d.centres; c++)
       for (let shift = 1; shift <= 3; shift++)
         for (let n = 1; n <= d.perShift; n++)
-          out.push({ id: id++, centreId: `c${d.district}-${c}`, centreCode: `D${d.district}C${c}`, district: d.district, shift, seatNo: n, ground: n % d.groundEvery === 0 });
+          out.push({ id: `s${id++}`, centreId: `c${d.district}-${c}`, centreCode: `D${d.district}C${c}`, district: d.district, shift, seatNo: n, ground: n % d.groundEvery === 0 });
   return out;
 }
 
@@ -17,7 +17,7 @@ const hashOf = (r: ReturnType<typeof allocate>) =>
   resultHash(r.assignments.map((a) => ({ applicantId: a.applicantId, centreCode: a.seat.centreCode, shift: a.seat.shift, seatNo: a.seat.seatNo })));
 
 function checkInvariants(cands: AllocCandidate[], seats: AllocSeat[], r: ReturnType<typeof allocate>) {
-  const seatIds = new Set<number>();
+  const seatIds = new Set<string>();
   for (const a of r.assignments) {
     expect(seatIds.has(a.seat.id), 'seat used twice').toBe(false);
     seatIds.add(a.seat.id);

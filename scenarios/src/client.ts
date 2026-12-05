@@ -1,7 +1,4 @@
-/**
- * Thin HTTP client for scenarios: service URLs, trace-id propagation, staff and
- * candidate login helpers, health waiting and polling utilities.
- */
+// Propagates the trace id on every call so a scenario's requests can be followed across services.
 import { randomUUID } from 'node:crypto';
 
 export const urls = {
@@ -15,6 +12,8 @@ export const urls = {
   sms: process.env.SMS_SIM_URL ?? 'http://localhost:4003',
   whatsapp: process.env.WHATSAPP_SIM_URL ?? 'http://localhost:4004',
   dept: process.env.DEPT_SIM_URL ?? 'http://localhost:4005',
+  // The nginx front door the browser uses, so uploads are tested through its limits too.
+  web: process.env.WEB_URL ?? 'http://localhost:8080',
 };
 
 export interface Res<T = any> {

@@ -27,6 +27,21 @@ info:
 
     **Audit fields.** Persisted entities have `id` (uuid) plus `createdAt`,
     `createdBy`, `lastModifiedAt`, `lastModifiedBy`.
+
+    **Identity rules.** Every entity has exactly one uuid. The service that owns the
+    entity mints it (registration mints applicants); local copies in other services
+    reuse that same uuid as their own primary key instead of a second id. In every
+    response a resource's own uuid is always `id`, and a pointer to another resource
+    is `<thing>Id` (`applicantId`, `seatId`, `runId`, `revisionId`, ...); the same
+    value never appears under two names. All JSON fields are camelCase. Business keys
+    (`applicationNo`, `centreCode`, `departmentId` such as `DEPT01`, the shift number)
+    are labels kept as attributes; URLs and request bodies keep accepting them.
+    Aggregate rows (counts, occupancy, stats, audits) have no `id`.
+
+    **Complete application (photo rule).** An application is complete only when the
+    fee is settled (`feeStatus` PAID or WAIVED) **and** a photo has been uploaded
+    (`POST /applicants/{id}/photo`). Only complete applications are seated by
+    allocation and get an admit card; the photo is mandatory.
 servers:
   - url: http://localhost:3001
     description: registration
@@ -211,11 +226,16 @@ paths:
         Each service reports its own named checks (each with up to 20 sample violations).
         Roles: admin on allocation, scoring, results and notifications; admin or finance on registration.
 
+        Violation rows are camelCase (e.g. `applicantId`, `applicationNo`, `shiftId`, `centreId`,
+        `seatId`, `sheetId`, `keyId`, `revisionNo`, `departmentId`) and are aggregates with no id of
+        their own; where a row is a single entity it carries just that entity's `id`.
+
         Keys per service:
-        - registration: `oneSuccessPerPurpose`, `everyDuplicateRefunded`, `paidMatchesPayment` (these entries have no `count`).
+        - registration: `oneSuccessPerPurpose`, `everyDuplicateRefunded`, `paidMatchesPayment`.
         - allocation: `inv2_noCentreShiftOverfilled`, `inv3_oneSeatPerCandidate`, `inv3_oneCandidatePerSeat`,
           `inv3_everyCandidateSeatedOrReported`, `inv3_reRunsMatch`, `accessibilityMet`, `cards_noGapsInFinishedRuns`,
-          `cards_oneLiveCardPerCandidate`, `cards_everySeatedCandidateHasCard`, `nobodySeatedAtCancelledCentre`, `liveCardMatchesCurrentSeat`.
+          `cards_oneLiveCardPerCandidate`, `cards_everySeatedCandidateHasCard`, `nobodySeatedAtCancelledCentre`, `liveCardMatchesCurrentSeat`,
+          `cards_everyCardHasPhoto`.
         - scoring: `inv4_noSheetLost`, `inv4_noSheetScoredTwiceAgainstSameKey`, `inv4_oneSheetPerCandidate`,
           `inv5_everyMarkTraceable`, `absentSheetsNotScored`, `upheldObjectionsHavePayment`.
         - results: `inv7_revisionsNumberedWithReasons`, `inv6_noRowVisibleBeforeAnnouncedMinute`, `inv7_meritMatchesPublishedHash`,
@@ -417,10 +437,19 @@ paths:
               schema:
                 type: object
                 required: [token, role]
+                description: |
+                  A session has no id of its own; it points at who logged in. Candidates get
+                  `{token, role, applicantId}`, staff get `{token, role, staffId}`.
                 properties:
                   token: { type: string }
                   role: { $ref: '#/components/schemas/Role' }
-                  applicantId: { type: string, format: uuid, description: Present for candidates only. }
+                  applicantId: { type: string, format: uuid, description: Candidates only. The applicant's id. }
+                  staffId: { type: string, format: uuid, description: Staff only. The fixed demo staff user's id. }
+              examples:
+                candidate:
+                  value: { token: eyJhbGciOi..., role: candidate, applicantId: 3f1c9a2e-0b6d-4e8a-9c1f-5a7b2d4e6f80 }
+                staff:
+                  value: { token: eyJhbGciOi..., role: admin, staffId: 75629727-b8e7-4bf9-83bd-d24c63119394 }
         '401':
           description: invalid credentials
           content:
@@ -435,7 +464,9 @@ paths:
       summary: Register a new applicant
       description: |
         Public. Assigns a sequential application number. `needsScribe` is only kept for PwD
-        applicants; `feeWaiver` makes the fee status WAIVED. Returns 409 once registration is closed
+        applicants; `feeWaiver` makes the fee status WAIVED. The application is not complete yet:
+        the fee must be settled and a photo uploaded (`POST /applicants/{id}/photo`) before the
+        candidate can be seated. Returns 409 once registration is closed
         (a snapshot exists). Invalid input returns 400 `invalid_request` with the field issues.
       security: []
       requestBody:
@@ -534,9 +565,14 @@ paths:
       operationId: uploadApplicantPhoto
       summary: Upload or replace the applicant photo
       description: |
-        Roles: candidate (own record only), admin, system. Each upload is stored under a new
-        versioned key (never overwritten) and emits ApplicantPhotoUpdated so allocation re-issues
-        the admit card. Concurrent uploads are serialised by a row lock.
+        Roles: candidate (own record only), admin, system. **The photo is mandatory**: an
+        application is complete only when the fee is settled (PAID/WAIVED) and a photo is
+        uploaded; only complete applications get a seat and an admit card. PNG or JPEG only, at most
+        2 MB decoded; the file header must match `contentType`. Each new image is stored as
+        `registration/photos/<uuid>.<ext>` (never overwritten) and emits ApplicantPhotoUpdated so
+        allocation re-issues the admit card. The uuid is derived from (applicant, image bytes), so
+        sending the same image again returns the current photo unchanged: no new version, no reissue.
+        Concurrent uploads are serialised by a row lock.
       parameters:
         - $ref: '#/components/parameters/ApplicantId'
       requestBody:
@@ -554,16 +590,17 @@ paths:
               contentType: image/png
       responses:
         '200':
-          description: New photo version.
+          description: The current photo (a new version, or unchanged if the same image was sent again).
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  photoKey: { type: string, examples: [photos/3f1c.../v2] }
+                  id: { type: string, format: uuid, description: The applicant's id. }
+                  photoKey: { type: string, examples: [registration/photos/e2a0c7d4-1b9f-5c3e-a8d2-6f4b0e91c357.png] }
                   photoVersion: { type: integer }
         '400':
-          description: imageBase64 required
+          description: imageBase64 missing, contentType not image/png or image/jpeg, file header does not match contentType, or over 2 MB decoded.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -688,11 +725,13 @@ paths:
                 type: object
                 properties:
                   ok: { type: boolean, const: true }
+                  id: { type: string, format: uuid, description: The payment id. }
+                  applicantId: { type: string, format: uuid, description: Absent for `unknown_payment`. }
                   result:
                     type: string
                     enum: [unknown_payment, noop, failed, duplicate_refunded, success]
                   status: { type: string }
-                  refundId: { type: string, format: uuid }
+                  refundId: { type: string, format: uuid, description: Only on `duplicate_refunded`; points at the refund. }
         '401':
           description: bad signature
           content:
@@ -729,7 +768,9 @@ paths:
               schema:
                 type: object
                 properties:
-                  refundId: { type: string, format: uuid }
+                  id: { type: string, format: uuid, description: The refund id. }
+                  paymentId: { type: string, format: uuid }
+                  applicantId: { type: string, format: uuid }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
@@ -747,6 +788,9 @@ paths:
       description: |
         Roles: admin. Enqueues the snapshot job with a fixed job id, so repeated clicks enqueue a
         single job. Once the snapshot exists, new registrations get 409.
+        The snapshot contains only complete applications (fee PAID/WAIVED and a photo uploaded);
+        fee-settled applicants without a photo are left out and counted in a
+        `registration.incomplete` alert.
       responses:
         '202':
           description: Snapshot job accepted.
@@ -806,7 +850,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  runId: { type: string, format: uuid }
+                  id: { type: string, format: uuid, description: The allocation run id. }
                   kind: { type: string, enum: [COMMIT, VERIFY] }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -820,7 +864,7 @@ paths:
                 type: object
                 properties:
                   error: { type: string }
-                  runId: { type: string, format: uuid }
+                  runId: { type: string, format: uuid, description: The existing committed run. }
     get:
       tags: [Allocation]
       operationId: listAllocationRuns
@@ -867,14 +911,15 @@ paths:
       summary: Seat roster (keyset-paginated)
       description: |
         Roles: admin, hub. Active seat assignments ordered by application number; pass the last
-        `application_no` as `after` to fetch the next page.
+        row's `applicationNo` as `after` to fetch the next page. Only complete applications (fee
+        settled and photo uploaded) are seated, so only they appear here.
       parameters:
         - name: limit
           in: query
           schema: { type: integer, default: 1000, maximum: 5000 }
         - name: after
           in: query
-          description: Return rows with application_no greater than this.
+          description: Return rows with applicationNo greater than this.
           schema: { type: string }
         - name: centre
           in: query
@@ -890,10 +935,13 @@ paths:
                 items:
                   type: object
                   properties:
-                    application_no: { type: string }
-                    applicant_id: { type: string, format: uuid }
-                    centre_code: { type: string }
-                    shift_id: { type: integer }
+                    id: { type: string, format: uuid, description: Seat assignment id. }
+                    applicationNo: { type: string }
+                    applicantId: { type: string, format: uuid }
+                    centreCode: { type: string }
+                    shiftId: { type: integer, description: Shift number (1/2/3). }
+                    seatId: { type: string, format: uuid }
+                    centreId: { type: string, format: uuid }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -925,7 +973,7 @@ paths:
       description: "Roles: admin."
       responses:
         '200':
-          description: One row per (centre, shift).
+          description: One aggregate row per (centre, shift); no id of its own.
           content:
             application/json:
               schema:
@@ -933,13 +981,14 @@ paths:
                 items:
                   type: object
                   properties:
+                    centreId: { type: string, format: uuid }
                     code: { type: string }
-                    district_id: { type: integer }
-                    status: { type: string, examples: [ACTIVE, CANCELLED] }
-                    shift_id: { type: integer }
+                    districtId: { type: integer }
+                    status: { type: string, examples: [ACTIVE, CANCELLED], description: Centre status. }
+                    shiftId: { type: integer, description: Shift number (1/2/3). }
                     seats: { type: integer }
                     assigned: { type: integer }
-                    ground_seats: { type: integer }
+                    groundSeats: { type: integer }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -977,7 +1026,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  runId: { type: string, format: uuid }
+                  id: { type: string, format: uuid, description: The RELOCATE allocation run id (same on an idempotent repeat). }
+                  centreId: { type: string, format: uuid }
                   alreadyCancelled: { type: boolean }
                   moved: { type: integer }
                   unplaced: { type: integer }
@@ -1008,7 +1058,8 @@ paths:
       summary: Generate admit cards
       description: |
         Roles: admin. Queues a card for every actively seated candidate who has no live card yet,
-        processed in chunks. Re-running only picks up candidates still without a card.
+        processed in chunks. Only complete applications (fee settled and photo uploaded) are seated,
+        so only they get an admit card. Re-running only picks up candidates still without a card.
       responses:
         '202':
           description: Card run started.
@@ -1222,6 +1273,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  id: { type: string, format: uuid, description: Upload item id. }
+                  batchId: { type: string, format: uuid, description: The batch this sheet belongs to. }
                   sheetNo: { type: integer }
                   sha256: { type: string }
         '400':
@@ -1368,6 +1421,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  id: { type: string, format: uuid, description: The sheet id. }
+                  applicantId: { type: string, format: uuid }
                   url: { type: string }
             image/svg+xml:
               schema: { type: string, format: binary }
@@ -1412,7 +1467,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  sheetId: { type: string, format: uuid }
+                  id: { type: string, format: uuid, description: The sheet id. }
+                  applicantId: { type: string, format: uuid }
                   status: { type: string, const: READ }
         '400':
           description: responses must be 150 chars of A-D or -
@@ -1505,8 +1561,8 @@ paths:
                     items:
                       type: object
                       properties:
+                        id: { type: string, format: uuid, description: The new FINAL key id. }
                         shiftId: { type: integer }
-                        keyId: { type: string, format: uuid }
                         version: { type: integer }
                   processId: { type: string, format: uuid }
         '400':
@@ -1654,7 +1710,7 @@ paths:
                     items:
                       type: object
                       properties:
-                        read_status: { type: string }
+                        readStatus: { type: string }
                         flag: { type: string, description: "'-' when no flag" }
                         n: { type: integer }
                   rejectedImages: { type: integer }
@@ -1781,6 +1837,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  id: { type: string, format: uuid, description: The decision id. }
                   decided: { type: integer }
                   decision: { type: string, enum: [UPHELD, REJECTED] }
         '400':
@@ -1813,6 +1870,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  id: { type: string, format: uuid, description: The sheet id. }
+                  applicantId: { type: string, format: uuid }
                   applicationNo: { type: string }
                   shiftId: { type: integer }
                   readStatus: { type: string, examples: [READ, NEEDS_REVIEW] }
@@ -1825,13 +1884,16 @@ paths:
                     items:
                       type: object
                       properties:
-                        key_version: { type: integer }
-                        key_status: { type: string }
+                        id: { type: string, format: uuid, description: The score id. }
+                        keyId: { type: string, format: uuid }
+                        keyVersion: { type: integer }
+                        keyStatus: { type: string }
                         raw: { type: number }
                         correct: { type: integer }
                         wrong: { type: integer }
                         blank: { type: integer }
-                        dropped_awarded: { type: integer }
+                        droppedAwarded: { type: integer }
+                        computedAt: { type: string, format: date-time }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404':
           description: no sheet
@@ -1973,6 +2035,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  revisionId: { type: string, format: uuid }
                   revisionNo: { type: integer }
                   meritHash: { type: string }
                   rows:
@@ -2015,6 +2078,7 @@ paths:
                 items:
                   type: object
                   properties:
+                    revisionId: { type: string, format: uuid }
                     revisionNo: { type: integer }
                     matches: { type: boolean }
                     rows: { type: integer }
@@ -2046,14 +2110,17 @@ paths:
               schema:
                 type: object
                 properties:
-                  departmentId: { type: string }
+                  departmentId: { type: string, examples: [DEPT01], description: The department's id (its business key). }
+                  revisionId: { type: [string, 'null'], format: uuid }
                   revisionNo: { type: [integer, 'null'] }
                   selections:
                     type: array
                     items:
                       type: object
                       properties:
-                        application_no: { type: string }
+                        id: { type: string, format: uuid, description: Merit row id. }
+                        applicationNo: { type: string }
+                        applicantId: { type: [string, 'null'], format: uuid }
                         rank: { type: integer }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -2082,9 +2149,10 @@ paths:
                 items:
                   type: object
                   properties:
+                    id: { type: string, format: uuid, description: Delivery id (= payload.id = x-ph-delivery-id). }
                     seq: { type: integer }
-                    payload: { type: object }
                     status: { type: string }
+                    payload: { $ref: '#/components/schemas/DepartmentWebhook' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -2097,7 +2165,7 @@ paths:
       description: "Roles: admin. Counts by department and status."
       responses:
         '200':
-          description: Rows by (department, status).
+          description: Aggregate rows by (department, status); no id.
           content:
             application/json:
               schema:
@@ -2105,11 +2173,11 @@ paths:
                 items:
                   type: object
                   properties:
-                    department_id: { type: string }
+                    departmentId: { type: string }
                     status: { type: string }
                     n: { type: integer }
-                    max_attempts: { type: integer }
-                    last_error: { type: [string, 'null'] }
+                    maxAttempts: { type: integer }
+                    lastError: { type: [string, 'null'] }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -2207,6 +2275,7 @@ paths:
                 type: object
                 properties:
                   ok: { type: boolean, const: true }
+                  id: { type: string, format: uuid, description: Our notification id (= the vendor's clientRef). }
         '401':
           description: bad vendor token
           content:
@@ -2262,7 +2331,7 @@ paths:
                 properties:
                   audience: { type: integer }
                   reached: { type: integer }
-                  via_fallback: { type: integer }
+                  viaFallback: { type: integer }
                   reachedCandidates: { type: integer }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -2290,12 +2359,14 @@ paths:
                 items:
                   type: object
                   properties:
+                    id: { type: string, format: uuid, description: Notification id. }
+                    applicantId: { type: string, format: uuid }
                     kind: { type: string }
                     ref: { type: string }
                     channel: { type: string }
                     status: { type: string }
-                    sent_at: { type: [string, 'null'], format: date-time }
-                    delivered_at: { type: [string, 'null'], format: date-time }
+                    sentAt: { type: [string, 'null'], format: date-time }
+                    deliveredAt: { type: [string, 'null'], format: date-time }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -2373,7 +2444,9 @@ components:
 
     Entity:
       type: object
-      description: Surrogate id plus audit columns carried by every persisted row.
+      description: |
+        The entity's one uuid (`id`) plus audit columns carried by every persisted row. Local
+        copies of another service's entity (e.g. a candidate) reuse the owner's uuid as `id`.
       required: [id, createdAt, createdBy, lastModifiedAt, lastModifiedBy]
       properties:
         id: { type: string, format: uuid }
@@ -2402,7 +2475,7 @@ components:
       required: [ok, violations]
       properties:
         ok: { type: boolean }
-        count: { type: integer, description: Total violations (absent in registration's report). }
+        count: { type: integer, description: Total violations. }
         violations:
           type: array
           description: Up to 20 sample violating rows.
@@ -2437,7 +2510,7 @@ components:
         - $ref: '#/components/schemas/Entity'
         - type: object
           properties:
-            applicationNo: { type: string }
+            applicationNo: { type: string, description: Business key (a label); `id` is the identity. }
             name: { type: string }
             dob: { type: string, format: date }
             phone: { type: string }
@@ -2447,14 +2520,15 @@ components:
             needsScribe: { type: boolean }
             feeWaiver: { type: boolean }
             feeStatus: { type: string, enum: [UNPAID, PAID, WAIVED] }
-            photoKey: { type: [string, 'null'] }
+            photoKey: { type: [string, 'null'], description: Null until a photo is uploaded; the application is incomplete without one. }
             photoVersion: { type: integer }
             appliedAt: { type: string, format: date-time }
 
     PaymentStart:
       type: object
       properties:
-        paymentId: { type: string, format: uuid }
+        id: { type: string, format: uuid, description: The payment id. }
+        applicantId: { type: string, format: uuid }
         status: { type: string, examples: [CREATED, PENDING] }
         amount: { type: integer }
         payUrl: { type: string }
@@ -2525,7 +2599,7 @@ components:
     CardRunStarted:
       type: object
       properties:
-        runId: { type: string, format: uuid }
+        id: { type: string, format: uuid, description: The admit card run id. }
         total: { type: integer }
         chunks: { type: integer }
 
@@ -2545,9 +2619,19 @@ components:
 
     AdmitCardStatus:
       type: object
-      description: Shape depends on `state`.
+      description: |
+        Shape depends on `state`. NOT_SCHEDULED `{applicantId, state}`; READY `{id, applicantId,
+        assignmentId, state, version, generatedAt, verifyToken, downloadUrl}`; QUEUED (bulk) `{id,
+        applicantId, assignmentId, runId, state, version, cardsAhead}`; QUEUED (urgent) `{id,
+        applicantId, assignmentId, state, version, cardsAhead, priority}`; REVOKED `{id, applicantId,
+        assignmentId, state, version, reason}`. Only complete applications (fee settled and photo
+        uploaded) are seated, so an incomplete one stays NOT_SCHEDULED.
       required: [state]
       properties:
+        id: { type: string, format: uuid, description: The card id (absent for NOT_SCHEDULED). }
+        applicantId: { type: string, format: uuid }
+        assignmentId: { type: string, format: uuid, description: The seat assignment the card is for. }
+        runId: { type: string, format: uuid, description: QUEUED bulk only; the admit card run (a different resource). }
         state: { type: string, enum: [NOT_SCHEDULED, READY, QUEUED, REVOKED] }
         version: { type: integer }
         generatedAt: { type: string, format: date-time, description: READY only. }
@@ -2574,7 +2658,7 @@ components:
     BatchState:
       type: object
       properties:
-        batchId: { type: string, format: uuid }
+        id: { type: string, format: uuid, description: The batch id. }
         hubId: { type: string }
         batchRef: { type: string }
         status: { type: string, enum: [RECEIVING, COMPLETE] }
@@ -2591,16 +2675,18 @@ components:
           items:
             type: object
             properties:
-              id: { type: string, format: uuid }
-              application_no: { type: string }
-              shift_id: { type: integer }
-              centre_code: { type: string }
-              image_key: { type: string }
-              created_at: { type: string, format: date-time }
+              id: { type: string, format: uuid, description: The sheet id. }
+              applicationNo: { type: string }
+              shiftId: { type: integer }
+              centreCode: { type: string }
+              imageKey: { type: string }
+              createdAt: { type: string, format: date-time }
+              applicantId: { type: string, format: uuid }
 
     AnswerKey:
       type: object
       properties:
+        id: { type: string, format: uuid, description: The key version's id. }
         shiftId: { type: integer }
         version: { type: integer }
         status: { type: string, enum: [PROVISIONAL, FINAL] }
@@ -2610,6 +2696,7 @@ components:
           items:
             type: object
             properties:
+              id: { type: string, format: uuid }
               q: { type: integer }
               accepted: { type: array, items: { type: string } }
               dropped: { type: boolean }
@@ -2635,7 +2722,8 @@ components:
                 type: object
                 properties:
                   id: { type: string, format: uuid }
-                  shift_id: { type: integer }
+                  shiftId: { type: integer }
+                  keyId: { type: string, format: uuid }
                   total: { type: integer }
                   status: { type: string }
                   done: { type: integer }
@@ -2692,7 +2780,7 @@ components:
     RevisionScheduled:
       type: object
       properties:
-        revisionId: { type: string, format: uuid }
+        id: { type: string, format: uuid, description: The revision id. }
         revisionNo: { type: integer }
         publishAt: { type: string, format: date-time }
         candidates: { type: integer }
@@ -2704,7 +2792,9 @@ components:
       description: Per-candidate result document for one revision.
       properties:
         applicationNo: { type: string }
+        applicantId: { type: string, format: uuid }
         name: { type: string }
+        revisionId: { type: string, format: uuid }
         revisionNo: { type: integer }
         reason: { type: string }
         raw: { type: number }
@@ -2719,6 +2809,7 @@ components:
         previous:
           type: [object, 'null']
           properties:
+            revisionId: { type: string, format: uuid }
             revisionNo: { type: integer }
             raw: { type: number }
             normalised: { type: number }
@@ -2740,12 +2831,14 @@ components:
       type: object
       properties:
         status: { type: string, const: PUBLISHED }
+        applicantId: { type: string, format: uuid }
         current: { $ref: '#/components/schemas/ResultDocument' }
         revisions:
           type: array
           items:
             type: object
             properties:
+              revisionId: { type: string, format: uuid }
               revisionNo: { type: integer }
               publishedAt: { type: string, format: date-time }
               reason: { type: string }
@@ -2757,9 +2850,36 @@ components:
     MeritRow:
       type: object
       properties:
-        application_no: { type: string }
+        id: { type: string, format: uuid, description: Merit row id (deterministic per revision and applicationNo). }
+        applicationNo: { type: string }
+        applicantId: { type: [string, 'null'], format: uuid, description: Null if the candidate is not imported. }
         rank: { type: integer }
         raw: { type: number }
         normalised: { type: number }
         wrong: { type: integer }
-        department_id: { type: [string, 'null'] }
+        departmentId: { type: [string, 'null'], examples: [DEPT01] }
+
+    DepartmentWebhook:
+      type: object
+      description: |
+        Body POSTed to a department's webhook URL (also returned as `payload` by
+        `GET /departments/{id}/notifications`). Headers: `x-ph-signature: sha256=<hmac of raw body>`,
+        `x-ph-delivery-id` (= `id`), `x-ph-seq` (= `seq`). Departments dedupe on `id`.
+      properties:
+        id: { type: string, format: uuid, description: Delivery id (= x-ph-delivery-id). }
+        departmentId: { type: string, examples: [DEPT01] }
+        seq: { type: integer }
+        revisionId: { type: string, format: uuid }
+        revisionNo: { type: integer }
+        reason: { type: string }
+        publishedAt: { type: string, format: date-time }
+        selections:
+          type: array
+          items:
+            type: object
+            properties:
+              applicationNo: { type: string }
+              rank: { type: integer }
+              applicantId: { type: [string, 'null'], format: uuid }
+        added: { type: array, items: { type: string }, description: Application numbers newly selected. }
+        removed: { type: array, items: { type: string }, description: Application numbers no longer selected. }

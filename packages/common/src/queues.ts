@@ -4,12 +4,9 @@ import { logger } from './logger';
 import { bullConnection } from './redis';
 import { withTrace } from './trace';
 
-/**
- * Thin BullMQ wrapper: one cached Queue per name, a standard retry policy, and
- * a worker factory that propagates trace ids and dead-letters exhausted jobs.
- */
+// One cached Queue per name, a standard retry policy, and workers that propagate trace ids and dead-letter exhausted jobs.
 
-/** Six attempts with exponential backoff from 1s (~1+2+4+8+16s) before dead-lettering. Failed jobs are kept for inspection. */
+// Backoff 1+2+4+8+16s before dead-lettering; failed jobs are kept for inspection.
 export const DEFAULT_JOB_OPTIONS: JobsOptions = {
   attempts: 6,
   backoff: { type: 'exponential', delay: 1000 },
@@ -17,12 +14,12 @@ export const DEFAULT_JOB_OPTIONS: JobsOptions = {
   removeOnFail: false,
 };
 
-/** BullMQ priorities: lower number is served first. */
+// Lower number is served first.
 export const PRIORITY = { urgent: 1, normal: 5, bulk: 10 } as const;
 
 const queues = new Map<string, Queue>();
 
-/** Memoised per process so we don't open a new Redis connection per enqueue. */
+// Memoised so we don't open a Redis connection per enqueue.
 export function getQueue(name: string): Queue {
   let q = queues.get(name);
   if (!q) {
@@ -39,13 +36,8 @@ export interface JobData {
   [k: string]: unknown;
 }
 
-/**
- * Starts a BullMQ worker whose processor runs inside the job's trace context.
- * A short stalledInterval means a crashed worker's in-flight jobs are reclaimed
- * within ~5s; maxStalledCount tolerates a few such crashes before failing the job.
- * When a job exhausts its attempts (or throws PermanentError) it is copied to the
- * DLQ and an alert is raised; the original stays in the failed set.
- */
+// A short stalledInterval reclaims a crashed worker's jobs within ~5s. Exhausted or permanent failures are copied
+// to the DLQ with an alert; the original stays in the failed set.
 export function startWorker<T extends JobData>(
   name: string,
   processor: (job: Job<T>) => Promise<unknown>,
@@ -84,5 +76,5 @@ export function startWorker<T extends JobData>(
   return worker;
 }
 
-/** Throw this from a processor to skip remaining retries and go straight to the DLQ. */
+// Skips remaining retries and goes straight to the DLQ.
 export { UnrecoverableError as PermanentError };

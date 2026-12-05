@@ -3,16 +3,9 @@ import { EVENT_TYPES, type EventHandler, type ObjectionUpheldV1 } from '@ph/comm
 import { requestRefund } from './payments';
 import { payments } from './schema';
 
-/**
- * Registration's inbound event handlers. Currently: refund the objection fee
- * when scoring upholds an objection.
- */
 
-/**
- * Refund ids created inside a handler's tx, drained by the worker on job
- * completion (i.e. after commit) so we never enqueue a refund whose row rolled
- * back. If the process dies before draining, payments.sweep picks them up.
- */
+// Drained by the worker after job completion (post-commit) so a rolled-back refund is never enqueued;
+// payments.sweep covers a crash before draining.
 export const afterCommit: string[] = [];
 
 export const handlers: Record<string, EventHandler> = {

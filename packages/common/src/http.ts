@@ -8,17 +8,10 @@ import { logger } from './logger';
 import { redis } from './redis';
 import { currentTraceId, TRACE_HEADER, withTrace } from './trace';
 
-/**
- * Shared Express scaffolding so every service gets the same trace propagation,
- * JWT auth, health/ops endpoints, error mapping and outbound JSON client.
- */
+// Shared scaffolding so every service gets the same trace propagation, auth, ops endpoints and error mapping.
 
-/**
- * Builds the base app. Order matters: trace context is established before
- * auth so the actor is recorded against the right trace. Test-only clock and
- * chaos endpoints are mounted only when `env.testControls` is on; passing
- * `replay` exposes the admin outbox replay endpoint for this service's schema.
- */
+// Trace context is set up before auth so the actor is recorded against the right trace.
+// /_test endpoints exist only when env.testControls is on; `replay` exposes the admin outbox replay.
 export function createApp(opts: { replay?: { db: any; schema: string } } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -92,7 +85,7 @@ export function createApp(opts: { replay?: { db: any; schema: string } } = {}) {
   return app;
 }
 
-/** Throw from a route to return a specific status/body; anything else becomes a 500 with the trace id. */
+// Anything that is not an HttpError becomes a 500 carrying the trace id.
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -117,23 +110,20 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   res.status(500).json({ error: 'internal_error', traceId: currentTraceId() });
 }
 
-/** Guards service-specific test routes: they exist only when ENABLE_TEST_CONTROLS is on. */
+// Service-specific test routes exist only when ENABLE_TEST_CONTROLS is on.
 export function testOnly(_req: Request, res: Response, next: NextFunction): void {
   if (!env.testControls) return void res.status(404).json({ error: 'not_found' });
   next();
 }
 
-/** Call after all routes are registered: the error handler must be the last middleware. */
+// Must be called after all routes: the error handler has to be the last middleware.
 export function listen(app: express.Express): void {
   app.use(errorHandler);
   app.listen(env.port, () => logger.info({ port: env.port }, 'listening'));
 }
 
-/**
- * Minimal service-to-service JSON client. Forwards the current trace id and
- * enforces a timeout (default 5s). Non-2xx is NOT thrown: callers inspect
- * `status` themselves, because many upstreams use 409/202 as meaningful answers.
- */
+// Non-2xx is NOT thrown: callers inspect status, since many upstreams use 409/202 as meaningful answers.
+// Forwards the trace id and times out after 5s by default.
 export async function httpJson<T = any>(
   url: string,
   init: { method?: string; body?: unknown; headers?: Record<string, string>; timeoutMs?: number } = {},

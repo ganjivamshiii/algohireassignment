@@ -1,8 +1,4 @@
-/**
- * Scenario 1: payment resilience. Gateway timeout on order creation, duplicate
- * callbacks with one held back and released late, and a missing callback that
- * must be recovered by reconciliation; ends with ledger checks for double charges.
- */
+// Scenario 1: gateway timeout, duplicate/held callbacks and a missing one must still end with no double charge.
 import { rng } from '@ph/common';
 import { call, loginCandidate, sleep, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
@@ -27,13 +23,13 @@ export async function scenario01(r: Report, ctx: { seed: number; admin: string }
   r.check('payment accepted despite gateway timeout', first.status === 201 || first.status === 200, first.body);
 
   const retry = await call('POST', `${urls.registration}/applicants/${cand.applicantId}/payments`, { token: cand.token });
-  expectEq(r, 'retrying payment resumes the same order (no second order)', retry.body.paymentId, first.body.paymentId);
+  expectEq(r, 'retrying payment resumes the same order (no second order)', retry.body.id, first.body.id);
 
-  await call('POST', `${urls.gateway}/orders/${first.body.paymentId}/pay`, { body: { result: 'SUCCESS' } });
+  await call('POST', `${urls.gateway}/orders/${first.body.id}/pay`, { body: { result: 'SUCCESS' } });
   r.step('applicant completed payment at the gateway; first callback sent, second held back');
 
   const paid = await waitFor('payment SUCCESS', async () => {
-    const p = await call('GET', `${urls.registration}/payments/${first.body.paymentId}`, { token: cand.token });
+    const p = await call('GET', `${urls.registration}/payments/${first.body.id}`, { token: cand.token });
     return p.body.status === 'SUCCESS' ? p.body : undefined;
   }, 30_000);
   r.check('payment marked SUCCESS from the first callback', paid.status === 'SUCCESS');
@@ -43,7 +39,7 @@ export async function scenario01(r: Report, ctx: { seed: number; admin: string }
   r.step(`clock advanced 1 hour; late duplicate callback delivered (${released.body.released})`);
   await sleep(1500);
 
-  const after = await call('GET', `${urls.registration}/payments/${first.body.paymentId}`, { token: cand.token });
+  const after = await call('GET', `${urls.registration}/payments/${first.body.id}`, { token: cand.token });
   expectEq(r, 'payment still SUCCESS after late duplicate', after.body.status, 'SUCCESS');
   expectEq(r, 'no refund needed (one charge)', after.body.refund, null);
 
@@ -62,17 +58,17 @@ export async function scenario01(r: Report, ctx: { seed: number; admin: string }
   const candB = await loginCandidate(b.applicationNo, b.dob);
   await call('POST', `${urls.gateway}/_faults`, { body: { dropCallbacks: true, statusStaysCreated: true } });
   const pb = await call('POST', `${urls.registration}/applicants/${candB.applicantId}/payments`, { token: candB.token });
-  await call('POST', `${urls.gateway}/orders/${pb.body.paymentId}/pay`, { body: { result: 'SUCCESS' } });
+  await call('POST', `${urls.gateway}/orders/${pb.body.id}/pay`, { body: { result: 'SUCCESS' } });
   r.step(`applicant ${b.applicationNo} paid; gateway sends no callback and its status query still says CREATED`);
   await call('POST', `${urls.registration}/_test/clock`, { token: ctx.admin, body: { advanceMs: 5 * 60_000 } });
   await sleep(3000);
-  const stillPending = await call('GET', `${urls.registration}/payments/${pb.body.paymentId}`, { token: candB.token });
+  const stillPending = await call('GET', `${urls.registration}/payments/${pb.body.id}`, { token: candB.token });
   r.check('not marked paid while the gateway has not confirmed', stillPending.body.status !== 'SUCCESS', stillPending.body.status);
 
   await call('POST', `${urls.gateway}/_faults`, { body: { statusStaysCreated: false } });
   r.step('gateway status query catches up; reconciler must settle it');
   const settled = await waitFor('reconciler settles payment', async () => {
-    const p = await call('GET', `${urls.registration}/payments/${pb.body.paymentId}`, { token: candB.token });
+    const p = await call('GET', `${urls.registration}/payments/${pb.body.id}`, { token: candB.token });
     return p.body.status === 'SUCCESS' ? p.body : undefined;
   }, 60_000, 1000);
   r.check('reconciler marked it SUCCESS via status query', settled.status === 'SUCCESS');

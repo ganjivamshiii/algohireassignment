@@ -88,7 +88,7 @@ function ApplicationCard({ profile }: { profile: ReturnType<typeof useLoad<any>>
               <Button variant="outline" asChild>
                 <label className="cursor-pointer">
                   <Upload /> Update photo
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && photo(e.target.files[0])} />
+                  <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && photo(e.target.files[0])} />
                 </label>
               </Button>
               <Button variant="ghost" onClick={profile.reload}>
@@ -180,7 +180,7 @@ function SheetCard({ no }: { no: string; applicantId: string }) {
               <Field label="Flag">{s.flag ? <Status value={s.flag} /> : 'None'}</Field>
               <Field label="Marks (latest key)">{latest ? latest.raw : '—'}</Field>
               <Field label="Correct / wrong / blank">{latest ? `${latest.correct} / ${latest.wrong} / ${latest.blank}` : '—'}</Field>
-              <Field label="Key">{latest ? `v${latest.key_version} ${latest.key_status}` : '—'}</Field>
+              <Field label="Key">{latest ? `v${latest.keyVersion} ${latest.keyStatus}` : '—'}</Field>
             </div>
             <Button variant="outline" asChild className="w-fit">
               <a href={s.imageUrl} target="_blank" rel="noreferrer">

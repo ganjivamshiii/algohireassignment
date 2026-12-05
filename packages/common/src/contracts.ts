@@ -1,12 +1,8 @@
 import type { EventEnvelope } from './events';
 
-/**
- * Single source of truth for cross-service integration: event type names,
- * who subscribes to what, versioned payload shapes, and the upcaster registry
- * that lets consumers read older payload versions.
- */
+// Single source of truth for event names, subscribers, versioned payloads and the upcaster registry.
 
-/** Type names are `<producer>.<PastTenseFact>`; the prefix tells you which service owns the event. */
+// Names are <producer>.<PastTenseFact>; the prefix says which service owns the event.
 export const EVENT_TYPES = {
   FeePaid: 'registration.FeePaid',
   ApplicantPhotoUpdated: 'registration.ApplicantPhotoUpdated',
@@ -22,13 +18,9 @@ export const EVENT_TYPES = {
 
 export type EventType = (typeof EVENT_TYPES)[keyof typeof EVENT_TYPES];
 
-/**
- * Static routing table read by the outbox relay: event type -> consuming services.
- * Adding a subscriber here is all it takes to start receiving an event (plus a handler).
- * Empty lists are deliberate: the event is recorded for audit/replay but nobody consumes it yet.
- */
+// Read by the outbox relay. Empty lists are deliberate: the event is recorded for audit/replay but nobody consumes it yet.
 export const SUBSCRIPTIONS: Record<string, string[]> = {
-  [EVENT_TYPES.RegistrationClosed]: ['allocation', 'results', 'notifications'],
+  [EVENT_TYPES.RegistrationClosed]: ['allocation', 'results', 'notifications', 'scoring'],
   [EVENT_TYPES.ApplicantPhotoUpdated]: ['allocation'],
   [EVENT_TYPES.FeePaid]: ['scoring'],
   [EVENT_TYPES.ObjectionUpheld]: ['registration'],
@@ -40,7 +32,7 @@ export const SUBSCRIPTIONS: Record<string, string[]> = {
   [EVENT_TYPES.AdmitCardRevoked]: [],
 };
 
-/** Each service has exactly one inbound event queue; producer fan-out happens in the relay. */
+// One inbound queue per service; producer fan-out happens in the relay.
 export function eventQueueName(service: string): string {
   return `events.${service}`;
 }
@@ -54,11 +46,8 @@ export interface FeePaidV1 {
   purpose?: string;
 }
 
-/**
- * FeePaid v2 (breaking): money in integer paise instead of rupees, and a structured purpose
- * instead of the `OBJECTION:<id>` string convention that every consumer had to parse.
- * v1 and v2 are both in flight during a rollout; see the up/downcasters registered below.
- */
+// v2 (breaking): integer paise instead of rupees, and a structured purpose instead of the `OBJECTION:<id>` string.
+// v1 and v2 are both in flight during a rollout, hence the up/downcasters below.
 export type FeePurpose = { kind: 'EXAM_FEE' } | { kind: 'OBJECTION'; objectionId: string } | { kind: 'OTHER'; code: string };
 
 export interface FeePaidV2 {
@@ -156,25 +145,18 @@ type Converter = (payload: any) => any;
 const upcasters: Record<string, Record<number, Converter>> = {};
 const downcasters: Record<string, Record<number, Converter>> = {};
 
-/** Registers a pure fn converting a `type` payload from `fromVersion` to `fromVersion + 1`. */
+// Pure fn converting a payload from `fromVersion` to `fromVersion + 1`.
 export function registerUpcaster(type: string, fromVersion: number, fn: Converter): void {
   (upcasters[type] ??= {})[fromVersion] = fn;
 }
 
-/**
- * Registers a pure fn converting `fromVersion` to `fromVersion - 1`. This is what lets a
- * producer ship v2 before every consumer is upgraded: old consumers keep receiving the shape
- * they understand. Remove it once no handler declares the old version.
- */
+// Lets a producer ship v2 before every consumer is upgraded; remove once no handler declares the old version.
 export function registerDowncaster(type: string, fromVersion: number, fn: Converter): void {
   (downcasters[type] ??= {})[fromVersion] = fn;
 }
 
-/**
- * Converts an event, one version at a time, to exactly the version the handler declares.
- * Both directions are supported. A missing step throws, which fails the job (and eventually
- * dead-letters it with an alert): a handler is never given a payload shape it did not ask for.
- */
+// A missing step throws, failing the job (eventually dead-lettered with an alert), so a handler never gets a shape
+// it did not ask for.
 export function upcast(env: EventEnvelope, target: number): EventEnvelope {
   let current = env;
   while (current.version !== target) {
@@ -200,7 +182,7 @@ registerDowncaster(EVENT_TYPES.FeePaid, 2, (p: FeePaidV2): FeePaidV1 => ({
   purpose: purposeToCode(p.purpose),
 }));
 
-/** Version a producer should publish now. A runtime switch (Redis) lets a rollout flip without a redeploy. */
+// The Redis override lets a rollout flip the published version without a redeploy.
 export async function publishVersion(type: string, fallback: number): Promise<number> {
   const { redis } = await import('./redis');
   const v = await redis().get(`contracts:publish:${type}`);

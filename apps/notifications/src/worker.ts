@@ -3,10 +3,7 @@ import { handlers } from './consumers';
 import { CHANNELS, db, SCHEMA } from './db';
 import { dispatch, reconcile, send } from './notify';
 
-/**
- * Notifications workers, selected via WORKERS: event consumer, one sender per
- * channel, and a 2s tick that dispatches QUEUED rows and runs reconcile/fallback.
- */
+// WORKERS selects which run here; the 2s tick dispatches QUEUED rows and runs reconcile/fallback.
 const which = (process.env.WORKERS ?? 'events,sms,whatsapp,tick').split(',');
 
 if (which.includes('events')) startEventConsumer({ service: 'notifications', schema: SCHEMA, db, handlers, concurrency: 4 });

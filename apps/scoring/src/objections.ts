@@ -5,16 +5,10 @@ import { db } from './db';
 import { latestKey } from './keys';
 import { objectionDecisions, objections, outbox, sheets } from './schema';
 
-/**
- * Candidate objections to the provisional answer key.
- *
- * Lifecycle: PENDING_PAYMENT -> SUBMITTED (fee paid, via FeePaid event) ->
- * UPHELD | REJECTED. Experts decide per (shift, question), not per objection: one
- * decision resolves every objection on that question, including ones paid later.
- * Upheld objections emit ObjectionUpheld so registration refunds the fee.
- */
+// Experts decide per (shift, question), not per objection, so one decision resolves every objection on it,
+// including ones paid later. Upheld objections emit ObjectionUpheld so registration refunds the fee.
 
-/** Idempotent per (candidate, shift, question): a repeat filing returns the existing objection. Only allowed while the key is PROVISIONAL. */
+// Idempotent: a repeat filing returns the existing objection. Only allowed while the key is PROVISIONAL.
 export async function fileObjection(applicantId: string, applicationNo: string, q: number, claimedAnswer: string) {
   const [sheet] = await db.select().from(sheets).where(eq(sheets.applicationNo, applicationNo));
   if (!sheet) throw new HttpError(409, 'no answer sheet on record for this candidate');
@@ -36,11 +30,7 @@ export async function fileObjection(applicantId: string, applicationNo: string, 
   return existing!;
 }
 
-/**
- * Called from the FeePaid consumer. If the question was already decided, the
- * decision is applied straight away so late payers get the same outcome (and
- * refund) as everyone else.
- */
+// Late payers get the already-made decision applied immediately, so they get the same outcome and refund.
 export async function markPaid(tx: Tx, objectionId: string, paymentId: string) {
   const [o] = await tx.select().from(objections).where(eq(objections.id, objectionId)).for('update');
   if (!o || o.status !== 'PENDING_PAYMENT') return;
@@ -49,7 +39,7 @@ export async function markPaid(tx: Tx, objectionId: string, paymentId: string) {
   if (d) await applyDecision(tx, o.shiftId, o.q, d.decision);
 }
 
-/** Records the single expert decision for a question (unique per shift+q) and applies it to all SUBMITTED objections. */
+// Unique per (shift, q): one decision, applied to every SUBMITTED objection on the question.
 export async function decide(shiftId: number, q: number, decision: 'UPHELD' | 'REJECTED', by: string, accepted?: string[], dropped = false) {
   return db.transaction(async (tx) => {
     const key = await latestKey(shiftId, tx);
@@ -60,11 +50,11 @@ export async function decide(shiftId: number, q: number, decision: 'UPHELD' | 'R
       .onConflictDoNothing()
       .returning();
     if (!ins[0]) throw new HttpError(409, 'this question has already been decided');
-    return applyDecision(tx, shiftId, q, decision);
+    return { id: ins[0].id, ...(await applyDecision(tx, shiftId, q, decision)) };
   });
 }
 
-/** Only SUBMITTED objections are affected: unpaid ones stay PENDING_PAYMENT and pick up the decision in markPaid. */
+// Unpaid objections stay PENDING_PAYMENT and pick up the decision in markPaid.
 async function applyDecision(tx: Tx, shiftId: number, q: number, decision: string) {
   const now = await clock.now();
   const updated = await tx
@@ -85,7 +75,7 @@ async function applyDecision(tx: Tx, shiftId: number, q: number, decision: strin
   return { decided: updated.length, decision };
 }
 
-/** Upheld decisions in the shape publishFinalKeys expects, so the final key reflects every upheld objection. */
+// Shaped for publishFinalKeys so the final key reflects every upheld objection.
 export async function decisionsAsKeyChanges() {
   const rows = await db.select().from(objectionDecisions).where(eq(objectionDecisions.decision, 'UPHELD'));
   const changes: Record<string, { q: number; accepted?: string[]; dropped?: boolean }[]> = {};

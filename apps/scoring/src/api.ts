@@ -2,17 +2,14 @@ import express from 'express';
 import { eq, sql } from 'drizzle-orm';
 import { createApp, HttpError, listen, redis, requireRole, startOutboxRelay, storage, testOnly } from '@ph/common';
 import { db, SCHEMA } from './db';
-import { batchState, completeBatch, openBatch, receiveSheet, reviewQueue, submitReview } from './ingest';
-import { keyItems, keyVersion, latestKey, publishFinalKeys } from './keys';
+import { applicantIdOf, batchState, completeBatch, openBatch, receiveSheet, reviewQueue, submitReview } from './ingest';
+import { keyItemRows, keyVersion, latestKey, publishFinalKeys } from './keys';
 import { decide, decisionsAsKeyChanges, fileObjection, objectionSummary } from './objections';
 import { normalisationVersions, objections, processes, sheets } from './schema';
 import { completeness, recordAttendance, startProcess } from './scoring';
 
-/**
- * Scoring HTTP API: hub batch uploads and attendance, human review of unreadable
- * sheets, answer keys and objections, rescore/normalisation triggers, candidate
- * sheet view, and invariant audits. Also hosts the scoring outbox relay.
- */
+// Also hosts the scoring outbox relay, so events emitted by rescoring/normalisation leave this service.
+
 const app = createApp({ replay: { db, schema: SCHEMA } });
 // Ownership by applicationNo (what the scoring data is keyed on), with admin/system bypass.
 const own = (req: express.Request, applicationNo: string) =>
@@ -29,7 +26,8 @@ app.get('/hub/batches/:id', requireRole('hub', 'admin'), async (req, res) => {
   res.json(await batchState(String(req.params.id)));
 });
 
-/** Raw body (the SVG bytes) rather than JSON: the sha256 must be computed over exactly what the hub sent. */
+// Raw body, not JSON: the sha256 must be computed over exactly the bytes the hub sent.
+
 app.put(
   '/hub/batches/:id/sheets/:no',
   requireRole('hub', 'admin'),
@@ -61,7 +59,7 @@ app.get('/admin/sheets/:id/image', requireRole('admin', 'expert'), async (req, r
     res.type('image/svg+xml').send(await storage.get(s.imageKey));
     return;
   }
-  res.json({ url: await storage.signedUrl(s.imageKey) });
+  res.json({ id: s.id, applicantId: await applicantIdOf(s.applicationNo), url: await storage.signedUrl(s.imageKey) });
 });
 
 app.post('/admin/review/:id', requireRole('admin', 'expert'), async (req, res) => {
@@ -71,16 +69,17 @@ app.post('/admin/review/:id', requireRole('admin', 'expert'), async (req, res) =
 app.get('/keys/:shiftId', async (req, res) => {
   const k = req.query.version ? await keyVersion(Number(req.params.shiftId), Number(req.query.version)) : await latestKey(Number(req.params.shiftId));
   if (!k) throw new HttpError(404, 'no key');
-  res.json({ shiftId: k.shiftId, version: k.version, status: k.status, reason: k.reason, items: await keyItems(k.id) });
+  res.json({ id: k.id, shiftId: k.shiftId, version: k.version, status: k.status, reason: k.reason, items: await keyItemRows(k.id) });
 });
 
-/** Publishes FINAL keys (defaulting to the upheld objection decisions) and kicks off rescoring + normalisation. */
+// Defaults to the upheld objection decisions; kicks off rescoring + normalisation.
+
 app.post('/admin/keys/final', requireRole('expert', 'admin'), async (req, res) => {
   const reason = String(req.body?.reason ?? 'final key after objections');
   const changes = req.body?.changes ?? (await decisionsAsKeyChanges());
   const created = await publishFinalKeys(changes, reason);
   const processId = await startProcess('FINAL_KEY', reason, created);
-  res.status(202).json({ keys: created, processId });
+  res.status(202).json({ keys: created.map(({ keyId, ...k }) => ({ id: keyId, ...k })), processId });
 });
 
 app.post('/admin/rescore', requireRole('admin'), async (req, res) => {
@@ -93,7 +92,8 @@ app.post('/admin/rescore', requireRole('admin'), async (req, res) => {
   res.status(202).json({ processId: await startProcess('RESCORE', reason, keys) });
 });
 
-/** Re-normalise without key changes; a reason is mandatory because it is recorded on the published version. */
+// A reason is mandatory because it is recorded on the published version.
+
 app.post('/admin/normalisation', requireRole('admin'), async (req, res) => {
   const reason = String(req.body?.reason ?? '');
   if (!reason) throw new HttpError(400, 'reason required');
@@ -109,7 +109,7 @@ app.get('/admin/processes/:id', requireRole('admin', 'expert'), async (req, res)
   const [p] = await db.select().from(processes).where(eq(processes.id, String(req.params.id)));
   if (!p) throw new HttpError(404, 'not found');
   const runs = await db.execute(sql`
-    select r.id, r.shift_id, r.total, r.status, count(i.*) filter (where i.status = 'DONE')::int as done
+    select r.id, r.shift_id as "shiftId", r.key_id as "keyId", r.total, r.status, count(i.*) filter (where i.status = 'DONE')::int as done
     from scoring.rescore_runs r left join scoring.rescore_items i on i.run_id = r.id
     where r.process_id = ${p.id} group by r.id`);
   res.json({ ...p, runs: runs.rows });
@@ -117,7 +117,7 @@ app.get('/admin/processes/:id', requireRole('admin', 'expert'), async (req, res)
 
 app.get('/admin/scoring/status', requireRole('admin', 'expert'), async (_req, res) => {
   const counts = await db.execute(sql`
-    select read_status, coalesce(flag, '-') as flag, count(*)::int as n from scoring.sheets group by 1, 2`);
+    select read_status as "readStatus", coalesce(flag, '-') as flag, count(*)::int as n from scoring.sheets group by 1, 2`);
   const rejected = await db.execute(sql`select count(*)::int as n from scoring.rejected_images`);
   const versions = await db.select().from(normalisationVersions).orderBy(normalisationVersions.version);
   res.json({
@@ -154,12 +154,16 @@ app.get('/candidates/:applicationNo/sheet', async (req, res) => {
   const [s] = await db.select().from(sheets).where(eq(sheets.applicationNo, no));
   if (!s) throw new HttpError(404, 'no sheet');
   const sc = await db.execute(sql`
-    select k.version as key_version, k.status as key_status, sc.raw::float8 as raw, sc.correct, sc.wrong, sc.blank, sc.dropped_awarded
+    select sc.id, sc.key_id as "keyId", k.version as "keyVersion", k.status as "keyStatus", sc.raw::float8 as raw, sc.correct, sc.wrong, sc.blank,
+           sc.dropped_awarded as "droppedAwarded", sc.computed_at as "computedAt"
     from scoring.scores sc join scoring.answer_keys k on k.id = sc.key_id where sc.sheet_id = ${s.id} order by k.version`);
-  res.json({ applicationNo: no, shiftId: s.shiftId, readStatus: s.readStatus, readBy: s.readBy, flag: s.flag, responses: s.responses, imageUrl: await storage.signedUrl(s.imageKey), scores: sc.rows });
+  // Fallback to the caller's own token: own() already proved this sheet is theirs.
+  const applicantId = (await applicantIdOf(no)) ?? (req.principal?.role === 'candidate' ? (req.principal.applicantId ?? null) : null);
+  res.json({ id: s.id, applicantId, applicationNo: no, shiftId: s.shiftId, readStatus: s.readStatus, readBy: s.readBy, flag: s.flag, responses: s.responses, imageUrl: await storage.signedUrl(s.imageKey), scores: sc.rows });
 });
 
-/** Invariant checks: no uploaded sheet silently lost, no double scoring, one sheet per candidate, every normalised mark traceable to image + key. */
+// Audit: nothing lost, nothing scored twice, one sheet per candidate, every mark traceable to image + key.
+
 app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
   const q = async (s: ReturnType<typeof sql>) => (await db.execute(s)).rows as any[];
   const check = (rows: any[]) => ({ ok: rows.length === 0, count: rows.length, violations: rows.slice(0, 20) });
@@ -168,14 +172,14 @@ app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
     where not exists (select 1 from scoring.sheets s where s.sha256 = i.sha256)
       and not exists (select 1 from scoring.rejected_images r where r.sha256 = i.sha256)
       and i.received_at < now() - interval '2 minutes'`);
-  const doubleScored = await q(sql`select sheet_id, key_id from scoring.scores group by 1, 2 having count(*) > 1`);
-  const twoSheets = await q(sql`select application_no from scoring.sheets group by 1 having count(*) > 1`);
+  const doubleScored = await q(sql`select sheet_id as "sheetId", key_id as "keyId" from scoring.scores group by 1, 2 having count(*) > 1`);
+  const twoSheets = await q(sql`select application_no as "applicationNo" from scoring.sheets group by 1 having count(*) > 1`);
   const absentScored = await q(sql`
-    select s.application_no from scoring.sheets s join scoring.attendance a on a.application_no = s.application_no
+    select s.application_no as "applicationNo" from scoring.sheets s join scoring.attendance a on a.application_no = s.application_no
     where a.status = 'ABSENT' and (s.flag is distinct from 'ABSENT')
       and exists (select 1 from scoring.scores sc where sc.sheet_id = s.id)`);
   const untraceable = await q(sql`
-    select n.application_no from scoring.normalised_scores n
+    select n.application_no as "applicationNo" from scoring.normalised_scores n
     left join scoring.scores sc on sc.id = n.score_id left join scoring.sheets s on s.id = sc.sheet_id
     where s.image_key is null or sc.key_id is null limit 20`);
   const refundsOwed = await q(sql`select id from scoring.objections where status = 'UPHELD' and payment_id is null`);

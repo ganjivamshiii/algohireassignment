@@ -5,23 +5,15 @@ import { allocate, resultHash, type AllocCandidate, type AllocSeat } from './all
 import { ALLOCATION_QUEUE, db, pool } from './db';
 import { allocationRuns, outbox, snapshotsImported } from './schema';
 
-/**
- * Allocation run lifecycle. A COMMIT run computes and persists seat assignments
- * for a registration snapshot (exactly one per snapshot); a VERIFY run recomputes
- * from the same inputs and only compares hashes, as an audit of determinism and
- * of whether centre/seat data changed since the commit.
- */
+// COMMIT persists assignments (one per snapshot); VERIFY recomputes and only compares hashes as a determinism audit.
 
 export async function latestSnapshot() {
   const [s] = await db.select().from(snapshotsImported).orderBy(desc(snapshotsImported.importedAt)).limit(1);
   return s;
 }
 
-/**
- * Records a QUEUED run and enqueues it. A second COMMIT for the same snapshot is
- * rejected by a partial unique index (23505) and surfaced as 409 with the
- * existing run id, so double-clicking "allocate" can never seat people twice.
- */
+// A second COMMIT for the same snapshot hits a partial unique index (23505) and returns 409 with
+// the existing run id, so a double-click can never seat people twice.
 export async function requestRun(kind: 'COMMIT' | 'VERIFY') {
   const snap = await latestSnapshot();
   if (!snap) throw new HttpError(409, 'no registration snapshot imported yet');
@@ -42,15 +34,15 @@ export async function requestRun(kind: 'COMMIT' | 'VERIFY') {
   return id;
 }
 
-/** Raw pg for speed on large snapshots. Only ACTIVE centres contribute seats. */
+// Raw pg for speed on large snapshots.
 async function loadInputs(snapshotId: string) {
   const c = await pool.query(
-    `select applicant_id, extract(epoch from applied_at) * 1000 as applied, district_prefs, pwd, needs_scribe
+    `select id, extract(epoch from applied_at) * 1000 as applied, district_prefs, pwd, needs_scribe
      from allocation.candidates where snapshot_id = $1`,
     [snapshotId],
   );
   const candidates: AllocCandidate[] = c.rows.map((r) => ({
-    id: r.applicant_id,
+    id: r.id,
     appliedAt: Number(r.applied),
     prefs: r.district_prefs,
     needsGround: r.pwd || r.needs_scribe,
@@ -61,7 +53,7 @@ async function loadInputs(snapshotId: string) {
      where c.status = 'ACTIVE'`,
   );
   const seats: AllocSeat[] = s.rows.map((r) => ({
-    id: Number(r.id),
+    id: r.id,
     centreId: r.centre_id,
     centreCode: r.code,
     district: r.district_id,
@@ -72,19 +64,14 @@ async function loadInputs(snapshotId: string) {
   return { candidates, seats };
 }
 
-/** Hash of everything the algorithm reads (snapshot + seat layout) so VERIFY can tell "inputs changed" from "algorithm diverged". */
+// Hashes snapshot + seat layout so VERIFY can tell "inputs changed" from "algorithm diverged".
 function inputFingerprint(snapshotSha: string, seats: AllocSeat[]) {
   const layout = seats.map((s) => `${s.centreCode}:${s.shift}:${s.seatNo}:${s.ground ? 1 : 0}`).sort();
   return createHash('sha256').update(snapshotSha).update('\n').update(layout.join('\n')).digest('hex');
 }
 
-/**
- * Worker entry point for a run. Safe to retry: a DONE run returns immediately,
- * and a COMMIT writes all assignments, unallocated rows, the DONE status and the
- * AllocationCommitted outbox event in ONE transaction, so a crash mid-run leaves
- * nothing behind and the retry starts clean. Computation happens before the tx
- * so the write lock window is just the bulk inserts.
- */
+// Safe to retry: DONE returns immediately and COMMIT writes everything in ONE tx, computing before it
+// so the write-lock window is just the bulk inserts.
 export async function executeRun(runId: string) {
   const [run] = await db.select().from(allocationRuns).where(eq(allocationRuns.id, runId));
   if (!run) throw new Error(`run ${runId} not found`);
@@ -134,7 +121,7 @@ export async function executeRun(runId: string) {
       await tx.execute(sql`
         insert into allocation.seat_assignments (id, applicant_id, seat_id, centre_id, shift_id, run_id, preference_rank, status, created_at)
         select gen_random_uuid(), a, s, c, sh, ${runId}, r, 'ACTIVE', ${now}
-        from unnest(${sql.param(part.map((x) => x.applicantId))}::uuid[], ${sql.param(part.map((x) => x.seat.id))}::bigint[],
+        from unnest(${sql.param(part.map((x) => x.applicantId))}::uuid[], ${sql.param(part.map((x) => x.seat.id))}::uuid[],
                     ${sql.param(part.map((x) => x.seat.centreId))}::uuid[], ${sql.param(part.map((x) => x.seat.shift))}::smallint[],
                     ${sql.param(part.map((x) => x.preferenceRank))}::smallint[]) as t(a, s, c, sh, r)`);
     }

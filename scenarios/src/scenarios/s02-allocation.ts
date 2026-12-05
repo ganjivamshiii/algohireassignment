@@ -1,9 +1,4 @@
-/**
- * Scenario 2: seat allocation. Closes registration if needed, commits an
- * allocation, then checks no centre is overfilled, accessibility needs are met,
- * and a VERIFY re-run reproduces the same result hash. Also exports the
- * ensureSnapshot/ensureCommitted helpers used by later scenarios.
- */
+// Scenario 2: no centre overfilled, accessibility met, and a VERIFY re-run reproduces the result hash; exports ensureSnapshot/ensureCommitted.
 import { call, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
 
@@ -20,7 +15,7 @@ export async function ensureCommitted(r: Report, admin: string) {
   const done = (runs.body as any[]).find((x) => x.kind === 'COMMIT' && x.status === 'DONE');
   if (done) return done;
   const started = await call('POST', `${urls.allocation}/admin/allocation/runs`, { token: admin, body: { kind: 'COMMIT' } });
-  const runId = started.body.runId;
+  const runId = started.body.id;
   r.step(`allocation COMMIT run ${runId} started`);
   return waitFor('allocation committed', async () => {
     const x = await call('GET', `${urls.allocation}/admin/allocation/runs/${runId}`, { token: admin });
@@ -39,9 +34,9 @@ export async function scenario02(r: Report, ctx: { seed: number; admin: string }
   expectEq(r, 'a second COMMIT on the same snapshot is refused', second.status, 409);
 
   const v = await call('POST', `${urls.allocation}/admin/allocation/runs`, { token: ctx.admin, body: { kind: 'VERIFY' } });
-  r.step(`VERIFY run ${v.body.runId}: recomputing from the same snapshot`);
+  r.step(`VERIFY run ${v.body.id}: recomputing from the same snapshot`);
   const verify = await waitFor('verify run done', async () => {
-    const x = await call('GET', `${urls.allocation}/admin/allocation/runs/${v.body.runId}`, { token: ctx.admin });
+    const x = await call('GET', `${urls.allocation}/admin/allocation/runs/${v.body.id}`, { token: ctx.admin });
     return x.body?.status === 'DONE' ? x.body : undefined;
   }, 600_000, 1000);
   expectEq(r, 're-run produces the identical result hash', verify.resultHash, committed.resultHash);

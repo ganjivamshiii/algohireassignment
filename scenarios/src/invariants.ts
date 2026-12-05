@@ -1,8 +1,4 @@
-/**
- * Cross-service invariant sweep run after every scenario: each service's
- * /_audit/invariants plus the external simulators' ledgers (no duplicate messages,
- * no double charges or double refunds at the gateway).
- */
+// Run after every scenario: service audits plus simulator ledgers catch duplicate messages and double charges/refunds.
 import { call, urls } from './client';
 import type { Report } from './report';
 

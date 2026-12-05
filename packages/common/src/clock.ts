@@ -1,10 +1,7 @@
 import { redis } from './redis';
 
-/**
- * Platform-wide controllable clock. Business code must use `clock.now()` instead
- * of `new Date()` so scenarios can move time (deadlines, exam days) for every
- * service at once. The offset lives in Redis so all processes agree.
- */
+// Business code must use clock.now() instead of new Date() so scenarios can move time for every service at once;
+// the offset lives in Redis so all processes agree.
 
 const KEY = 'platform:clock:offset_ms';
 // Bounded staleness: a clock change made by another process is visible here within 200ms.
@@ -28,7 +25,7 @@ export const clock = {
     cached = { offset, readAt: Date.now() };
   },
 
-  /** INCRBY is atomic, so concurrent advances compose instead of overwriting each other. */
+  // INCRBY is atomic, so concurrent advances compose instead of overwriting each other.
   async advance(ms: number): Promise<void> {
     const offset = await redis().incrby(KEY, Math.round(ms));
     cached = { offset, readAt: Date.now() };

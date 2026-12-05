@@ -1,17 +1,5 @@
-/**
- * Payment gateway simulator: orders, a hosted pay page, signed callbacks, status
- * queries, cancel and idempotent refunds (keyed by refundId), plus a ledger of
- * real charges/refunds to check our books against.
- *
- * Faults (POST /_faults):
- *  - createDelayMs: slow order creation (provokes our client timeout);
- *  - callbackCount / callbackDelayMs: duplicate and delayed callbacks;
- *  - holdLastCallback: withhold the final callback until /_control/release-held (out-of-order/late delivery);
- *  - dropCallbacks: never call back (forces reconciliation by status query);
- *  - statusStaysCreated: status query hides a SUCCESS (forces cancel-on-expiry path);
- *  - failRefunds: next N refund calls return 503.
- * Inspection: GET /_ledger (per applicant/purpose charges vs refunds, orders refunded more than once).
- */
+// Payment gateway simulator. Faults: createDelayMs, callbackCount, callbackDelayMs, holdLastCallback, dropCallbacks,
+// statusStaysCreated, failRefunds. /_ledger holds real charges/refunds to audit our books against.
 import { createHmac, randomUUID } from 'node:crypto';
 import express from 'express';
 
@@ -48,7 +36,7 @@ let held: { url: string; body: string }[] = [];
 const sign = (body: string) => createHmac('sha256', SECRET).update(body).digest('hex');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Best-effort signed callback; failures are only logged, like a real gateway's fire-and-forget webhook. */
+// Fire-and-forget like a real gateway webhook: failures are logged, never retried here.
 async function deliver(url: string, body: string) {
   try {
     await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(body) }, body, signal: AbortSignal.timeout(5000) });
@@ -78,7 +66,7 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'payment-gateway-sim' });
 });
 
-/** Idempotent on orderId: re-creating an existing order returns the same pay URL. */
+// Idempotent on orderId so a retried create returns the same pay URL.
 app.post('/orders', async (req, res) => {
   const { orderId, amount, callbackUrl, meta } = req.body ?? {};
   if (!orderId || !amount || !callbackUrl) return void res.status(400).json({ error: 'orderId, amount, callbackUrl required' });
@@ -112,7 +100,7 @@ ${form('SUCCESS', 'Pay', '#18181b')}${form('FAILED', 'Simulate failure', '#dc262
 </div></body></html>`);
 });
 
-/** Only a CREATED order changes state; paying again re-sends the callbacks (models customer double-submit). */
+// Paying again re-sends callbacks, modelling a customer double-submit.
 app.post('/orders/:id/pay', (req, res) => {
   const o = orders.get(req.params.id);
   if (!o) return void res.status(404).json({ error: 'no such order' });
@@ -131,7 +119,7 @@ app.post('/orders/:id/pay', (req, res) => {
   res.json({ orderId: o.orderId, status: o.status });
 });
 
-/** Cancel only takes effect on CREATED orders; the response reports the true final status, which may be SUCCESS. */
+// Cancel only works on CREATED orders; the response reports the true status, which may already be SUCCESS.
 app.post('/orders/:id/cancel', (req, res) => {
   const o = orders.get(req.params.id);
   if (!o) return void res.status(404).json({ error: 'no such order' });

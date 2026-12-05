@@ -67,6 +67,7 @@ services:
     command: ["sh", "-c", "npm run migrate -w @ph/registration && npm run migrate -w @ph/allocation && npm run migrate -w @ph/scoring && npm run migrate -w @ph/results && npm run migrate -w @ph/notifications"]
     environment:
       <<: *env
+      SERVICE_NAME: migrate
       SEED: ${SEED:-42}
       SEED_APPLICANTS: ${SEED_APPLICANTS:-20000}
       SEED_CENTRES_PER_DISTRICT: ${SEED_CENTRES_PER_DISTRICT:-3}
@@ -200,6 +201,7 @@ services:
       SMS_SIM_URL: http://sms-vendor:4003
       WHATSAPP_SIM_URL: http://whatsapp-vendor:4004
       DEPT_SIM_URL: http://department-sim:4005
+      WEB_URL: http://web:80
 
 volumes:
   pgdata:

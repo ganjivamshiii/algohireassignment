@@ -9,13 +9,13 @@ The exam platform for the (fictional) Saptagiri State Recruitment Board. It cove
 - the results site going down
 - duplicate or missing SMS
 
-Every one of the brief's 18 scenarios is reproducible with one command. A runner injects the fault, then checks every invariant against live data.
+Every one of the brief's 18 scenarios is reproducible with one command, plus a 19th of our own (a real-size photo upload through the web front door). A runner injects the fault, then checks every invariant against live data.
 
 ## Run it (only Docker needed)
 
 ```bash
 docker compose up -d --build                 # every service, worker, store, broker, simulator + seeded demo data
-docker compose run --rm runner all           # all 18 scenarios end to end (about 45 min), with an invariant check after each
+docker compose run --rm runner all           # all 19 scenarios end to end (about 45 min), with an invariant check after each
 ```
 
 | What | Where |
@@ -61,7 +61,7 @@ Import [postman/ParikshaHub.postman_collection.json](postman/ParikshaHub.postman
 
 ```bash
 docker compose run --rm --entrypoint npx runner vitest run    # unit + property-based (randomised) tests
-docker compose run --rm runner list                           # the 18 scenarios
+docker compose run --rm runner list                           # the 19 scenarios
 docker compose run --rm runner scenario 3 5 --seed 7          # some scenarios, another seed
 docker compose run --rm runner invariants                     # every invariant, right now
 docker compose run --rm runner load 30 100                    # load test: 30 s per flow, 100 concurrent users
@@ -86,6 +86,7 @@ See [docs/operations.md](docs/operations.md) for alerts, dead letters, event rep
 | [docs/events.md](docs/events.md) | events, versions, queues, retries |
 | [docs/operations.md](docs/operations.md) | runbook |
 | [docs/deployment.md](docs/deployment.md) | public demo on one VM (compose + Caddy TLS) |
+| [docs/diagrams/](docs/diagrams/) | Excalidraw diagrams: `problem` (last year's failures → guarantees), `hld` (system overview), `lld` (each mechanism), `scenarios` (the 18 injected faults and how each is prevented). Open at excalidraw.com (Ctrl+O) or with the VS Code Excalidraw extension; regenerate with `python docs/diagrams/build_diagrams.py` |
 
 ## Repository map
 

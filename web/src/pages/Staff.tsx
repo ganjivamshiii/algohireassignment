@@ -69,13 +69,13 @@ function Overview() {
   const commit = runs.find((r: any) => r.kind === 'COMMIT' && r.status === 'DONE');
   const shifts = new Map<number, { seats: number; assigned: number }>();
   for (const o of occ) {
-    const s = shifts.get(o.shift_id) ?? { seats: 0, assigned: 0 };
+    const s = shifts.get(o.shiftId) ?? { seats: 0, assigned: 0 };
     s.seats += o.seats;
     s.assigned += o.assigned;
-    shifts.set(o.shift_id, s);
+    shifts.set(o.shiftId, s);
   }
-  const sheetsRead = scoring.sheets.filter((s: any) => s.read_status === 'READ').reduce((a: number, s: any) => a + s.n, 0);
-  const review = scoring.sheets.filter((s: any) => s.read_status === 'NEEDS_REVIEW').reduce((a: number, s: any) => a + s.n, 0);
+  const sheetsRead = scoring.sheets.filter((s: any) => s.readStatus === 'READ').reduce((a: number, s: any) => a + s.n, 0);
+  const review = scoring.sheets.filter((s: any) => s.readStatus === 'NEEDS_REVIEW').reduce((a: number, s: any) => a + s.n, 0);
   const latestRev = revs.at(-1);
   const delivered = notif.filter((n: any) => n.status === 'DELIVERED').reduce((a: number, n: any) => a + n.n, 0);
   const pendingDept = deliveries.filter((x: any) => x.status !== 'DELIVERED').reduce((a: number, x: any) => a + x.n, 0);
@@ -266,12 +266,12 @@ function Results() {
                 </TableHeader>
                 <TableBody>
                   {merit.data.rows.map((m: any) => (
-                    <TableRow key={m.application_no}>
+                    <TableRow key={m.id}>
                       <TableCell>{m.rank}</TableCell>
-                      <TableCell className="font-mono">{m.application_no}</TableCell>
+                      <TableCell className="font-mono">{m.applicationNo}</TableCell>
                       <TableCell className="text-right tabular-nums">{m.normalised.toFixed(2)}</TableCell>
                       <TableCell className="text-right tabular-nums">{m.raw}</TableCell>
-                      <TableCell>{m.department_id ? <Badge variant="secondary">{m.department_id}</Badge> : '—'}</TableCell>
+                      <TableCell>{m.departmentId ? <Badge variant="secondary">{m.departmentId}</Badge> : '—'}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -322,7 +322,7 @@ function Review() {
             <div className="bg-background max-h-[560px] overflow-auto rounded-lg border p-2">{img ? <img src={img} alt="Scanned answer sheet" className="w-full" /> : <Loading />}</div>
             <form onSubmit={submit} className="grid content-start gap-4">
               <div className="text-sm">
-                <span className="font-mono">{current.application_no}</span> · shift {current.shift_id} · centre {current.centre_code}
+                <span className="font-mono">{current.applicationNo}</span> · shift {current.shiftId} · centre {current.centreCode}
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="resp">Responses (150 characters, A–D or - for blank)</Label>
@@ -365,10 +365,10 @@ function Roster() {
           </TableHeader>
           <TableBody>
             {page.data?.map((r: any) => (
-              <TableRow key={r.application_no}>
-                <TableCell className="font-mono">{r.application_no}</TableCell>
-                <TableCell>{r.centre_code}</TableCell>
-                <TableCell>{r.shift_id}</TableCell>
+              <TableRow key={r.id}>
+                <TableCell className="font-mono">{r.applicationNo}</TableCell>
+                <TableCell>{r.centreCode}</TableCell>
+                <TableCell>{r.shiftId}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -377,7 +377,7 @@ function Roster() {
           <Button variant="outline" size="sm" onClick={() => setAfter('')} disabled={!after}>
             First page
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setAfter(page.data?.at(-1)?.application_no ?? '')} disabled={!page.data?.length}>
+          <Button variant="outline" size="sm" onClick={() => setAfter(page.data?.at(-1)?.applicationNo ?? '')} disabled={!page.data?.length}>
             Next page
           </Button>
         </div>

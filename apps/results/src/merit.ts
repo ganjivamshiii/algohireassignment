@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 
-/**
- * Pure merit-list construction: ranking with deterministic tie-breaks, department
- * selection, and a hash that lets a rebuilt list be compared to a published one.
- */
+// Pure and deterministic so a rebuilt list can be hash-compared to a published one.
 export interface MeritInput {
   applicationNo: string;
   normalised: number;
@@ -17,11 +14,7 @@ export interface MeritRow extends MeritInput {
   departmentId: string | null;
 }
 
-/**
- * Tie-break order: higher normalised score, then fewer wrong answers, then
- * older candidate (earlier DOB), then application number. The last key is unique,
- * so the ranking is a total order and fully reproducible.
- */
+// The final key (application number) is unique, so ranking is a total order and fully reproducible.
 export function rankCandidates(rows: MeritInput[]): MeritInput[] {
   return [...rows].sort(
     (a, b) =>
@@ -32,11 +25,7 @@ export function rankCandidates(rows: MeritInput[]): MeritInput[] {
   );
 }
 
-/**
- * Assigns ranks 1..n and distributes selections across departments in merit
- * order, round-robin over departments sorted by id, skipping any that are full.
- * Candidates beyond total vacancies get departmentId = null.
- */
+// Round-robin over departments sorted by id, skipping full ones; candidates beyond total vacancies get null.
 export function buildMerit(rows: MeritInput[], depts: { id: string; vacancies: number }[]): MeritRow[] {
   const ranked = rankCandidates(rows);
   const left = new Map(depts.map((d) => [d.id, d.vacancies]));
@@ -57,9 +46,15 @@ export function buildMerit(rows: MeritInput[], depts: { id: string; vacancies: n
   });
 }
 
-/** Fingerprint of rank, candidate, score and selection for every row, in rank order. */
 export function meritHash(rows: MeritRow[]): string {
   const h = createHash('sha256');
   for (const r of rows) h.update(`${r.rank}|${r.applicationNo}|${r.normalised.toFixed(2)}|${r.departmentId ?? '-'}\n`);
   return h.digest('hex');
+}
+
+// Derived from (revision, application) so a rebuilt merit row keeps the id it was published with.
+export function meritRowId(revisionId: string, applicationNo: string): string {
+  const h = createHash('sha256').update(`results.merit|${revisionId}|${applicationNo}`).digest('hex');
+  const variant = ((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }

@@ -1,11 +1,4 @@
-/**
- * Scenario 5: a photo change during a bulk card run jumps the queue.
- * Scenario 6: candidates hammer "is my card ready?" during a bulk run; answers stay fast and
- * truthful, and the polling does not stall generation.
- *
- * Both use a re-render backlog (every issued card re-queued at bulk priority, as after a
- * template fix) so the queue is genuinely deep when the urgent work arrives.
- */
+// Scenarios 5 and 6: urgent photo change and status polling during a bulk run; a re-render backlog keeps the queue deep.
 import { call, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
 import { ensureCommitted } from './s02-allocation';
@@ -16,7 +9,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
 async function ensureCards(admin: string) {
   const run = (await call('POST', `${urls.allocation}/admin/admit-cards/runs`, { token: admin })).body;
   await waitFor('admit cards generated', async () => {
-    const s = (await call('GET', `${urls.allocation}/admin/admit-cards/runs/${run.runId}`, { token: admin })).body;
+    const s = (await call('GET', `${urls.allocation}/admin/admit-cards/runs/${run.id}`, { token: admin })).body;
     return s.status === 'DONE' ? s : undefined;
   }, 600_000, 2000);
 }
@@ -57,13 +50,13 @@ export async function scenario05(r: Report, ctx: Ctx) {
     return c.state === 'READY' && c.version > before.version ? c : undefined;
   }, 300_000, 250);
   const urgentSecs = (Date.now() - t0) / 1000;
-  const mid = await runOf(ctx.admin, backlog.runId);
+  const mid = await runOf(ctx.admin, backlog.id);
   const stillQueued = mid.counts?.QUEUED ?? 0;
   r.step(`new card v${fresh.version} ready after ${urgentSecs.toFixed(1)}s while ${stillQueued} bulk cards were still waiting`);
   r.check('the urgent card overtook the bulk backlog', stillQueued > 0, { stillQueued, backlog: backlog.total });
   r.check('the urgent card was ready within 15 seconds', urgentSecs < 15, urgentSecs);
 
-  const done = await waitRunDone(ctx.admin, backlog.runId);
+  const done = await waitRunDone(ctx.admin, backlog.id);
   const bulkSecs = (Date.now() - t0) / 1000;
   r.step(`bulk backlog finished after ${bulkSecs.toFixed(0)}s`);
   r.check('urgent card finished well before the backlog', urgentSecs < bulkSecs / 2, { urgentSecs, bulkSecs });
@@ -89,7 +82,7 @@ export async function scenario06(r: Report, ctx: Ctx) {
   const backlog = (await call('POST', `${urls.allocation}/_test/admit-cards/backlog`, { token: ctx.admin, body: {} })).body;
   r.step(`bulk run of ${backlog.total} cards started; ${people.length} candidates start checking their status`);
 
-  const start = await runOf(ctx.admin, backlog.runId);
+  const start = await runOf(ctx.admin, backlog.id);
   const tracked = people[people.length - 1];
   const aheadSeen: number[] = [];
   const lat: number[] = [];
@@ -112,7 +105,7 @@ export async function scenario06(r: Report, ctx: Ctx) {
       }
     }),
   );
-  const mid = await runOf(ctx.admin, backlog.runId);
+  const mid = await runOf(ctx.admin, backlog.id);
   lat.sort((a, b) => a - b);
   const pct = (q: number) => lat[Math.min(lat.length - 1, Math.floor(lat.length * q))].toFixed(0);
   r.step(`${lat.length} status checks in 20s (${Math.round(lat.length / 20)}/s): p50 ${pct(0.5)}ms, p95 ${pct(0.95)}ms, p99 ${pct(0.99)}ms`);
@@ -122,6 +115,6 @@ export async function scenario06(r: Report, ctx: Ctx) {
   const generatedDuring = (start.counts?.QUEUED ?? backlog.total) - (mid.counts?.QUEUED ?? 0);
   r.check('generation kept going under the polling load', generatedDuring > 0, { generatedDuring });
   r.check("a waiting candidate's position only moves forward", aheadSeen.every((v, i) => i === 0 || v <= aheadSeen[i - 1]), aheadSeen.slice(0, 10));
-  const done = await waitRunDone(ctx.admin, backlog.runId);
+  const done = await waitRunDone(ctx.admin, backlog.id);
   expectEq(r, 'run finished with every card generated', done.counts?.QUEUED ?? 0, 0);
 }

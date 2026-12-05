@@ -1,9 +1,8 @@
-/**
- * Deterministic randomness for seeds, simulators and tie-breaks: the same seed
- * always yields the same sequence, so scenarios and allocations are reproducible.
- */
+import { createHash } from 'node:crypto';
 
-/** mulberry32 PRNG: tiny, fast, good enough for simulation (not for security). */
+// Same seed, same sequence, so scenarios and allocations are reproducible.
+
+// mulberry32: fast and good enough for simulation, not for security.
 export function rng(seed: number) {
   let a = seed >>> 0;
   const next = () => {
@@ -27,8 +26,12 @@ export function rng(seed: number) {
   };
 }
 
-/** Stable, UUID-shaped id derived from (namespace, n) so seeded data gets the same ids on every run. */
-export function seededUuid(ns: number, n: number): string {
-  const hex = (ns.toString(16).padStart(8, '0') + n.toString(16).padStart(24, '0')).slice(0, 32);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+// Same input, same uuid (RFC 4122 v5 layout over sha-256): for ids that must come out identical on a retry.
+export function hashUuid(input: string): string {
+  const h = createHash('sha256').update(input).digest('hex');
+  const variant = ((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
+
+// Derived from (namespace, n) so seeded data gets the same ids on every run.
+export const seededUuid = (ns: number, n: number) => hashUuid(`seed:${ns}:${n}`);

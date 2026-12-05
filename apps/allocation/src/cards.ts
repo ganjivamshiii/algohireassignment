@@ -8,6 +8,7 @@ import {
   getQueue,
   logger,
   PRIORITY,
+  raiseAlert,
   storage,
   type AdmitCardIssuedV1,
   type AdmitCardRevokedV1,
@@ -17,21 +18,10 @@ import { CARD_CHUNK, CARD_QUEUE, db, PUBLIC_BASE_URL, URGENT_CARD_QUEUE } from '
 import { renderAdmitCard } from './pdf';
 import { admitCards, cardRuns, outbox } from './schema';
 
-/**
- * Admit card issuance. Two paths share one generator:
- *  - bulk: a card run materialises a QUEUED card per seated candidate, split into
- *    chunks that are processed at low priority;
- *  - urgent: single re-issued cards (e.g. after a photo change) at high priority.
- * The admit_cards row is the durable work item: queues are only a trigger, and a
- * periodic sweep re-enqueues anything still QUEUED, so lost jobs self-heal.
- * Invariant: at most one non-REVOKED card per applicant (partial unique index).
- */
+// The admit_cards row is the durable work item; queues are only a trigger and the sweep re-enqueues QUEUED rows.
+// Invariant: at most one non-REVOKED card per applicant (partial unique index).
 
-/**
- * Creates the run and all its QUEUED card rows in a single INSERT..SELECT, then
- * enqueues one job per chunk. Only candidates without a live card are included,
- * so starting another run is safe and only picks up the gaps.
- */
+// One INSERT..SELECT of only candidates without a live card, so starting another run just fills gaps.
 export async function startCardRun() {
   const runId = randomUUID();
   const now = await clock.now();
@@ -53,10 +43,10 @@ export async function startCardRun() {
   });
   // After commit. If we die before this, sweepCards re-enqueues RUNNING runs older than 2 minutes.
   await enqueueChunks(runId);
-  return { runId, total, chunks: Math.ceil(total / CARD_CHUNK) };
+  return { id: runId, total, chunks: Math.ceil(total / CARD_CHUNK) };
 }
 
-/** Enqueues only chunks that still have QUEUED cards. `suffix` lets the sweep bypass jobId dedupe of an earlier, lost job. */
+// `suffix` lets the sweep bypass jobId dedupe of an earlier, lost job.
 export async function enqueueChunks(runId: string, suffix = '') {
   const res = await db.execute(sql`
     select distinct chunk_no from allocation.admit_cards where run_id = ${runId} and status = 'QUEUED' order by chunk_no`);
@@ -71,17 +61,27 @@ export async function enqueueChunks(runId: string, suffix = '') {
   return res.rows.length;
 }
 
-/** Generates each still-QUEUED card in the chunk, one tx per card, so a crash only loses the in-flight card. */
+// One tx per card, so a crash only loses the in-flight card.
 export async function processChunk(runId: string, chunkNo: number) {
   const ids = await db.execute(sql`
     select id from allocation.admit_cards where run_id = ${runId} and chunk_no = ${chunkNo} and status = 'QUEUED' order by applicant_id`);
   let made = 0;
-  for (const r of ids.rows as { id: string }[]) if ((await generateCard(r.id)) === 'generated') made++;
+  const noPhoto: string[] = [];
+  for (const r of ids.rows as { id: string }[]) {
+    try {
+      if ((await generateCard(r.id)) === 'generated') made++;
+    } catch (e) {
+      // One candidate without a photo must not hold up the other 499 in the chunk.
+      if (!(e instanceof MissingPhoto)) throw e;
+      noPhoto.push(e.applicationNo);
+    }
+  }
+  if (noPhoto.length) await raiseAlert('admitcard.missing_photo', `${noPhoto.length} admit cards not issued: no photo on file`, { runId, chunkNo, applicationNos: noPhoto.slice(0, 50) });
   await finishRunIfDone(runId);
-  return { chunkNo, generated: made, rows: ids.rows.length };
+  return { chunkNo, generated: made, rows: ids.rows.length, missingPhoto: noPhoto.length };
 }
 
-/** Conditional single UPDATE: whichever chunk finishes last flips the run to DONE, with no coordination needed. */
+// Single conditional UPDATE: whichever chunk finishes last flips the run to DONE, no coordination needed.
 async function finishRunIfDone(runId: string) {
   await db.execute(sql`
     update allocation.card_runs set status = 'DONE', finished_at = ${await clock.now()}
@@ -89,15 +89,18 @@ async function finishRunIfDone(runId: string) {
       and not exists (select 1 from allocation.admit_cards where run_id = ${runId} and status = 'QUEUED')`);
 }
 
-/** Thrown (and retried) when the card row doesn't exist yet from this connection's point of view. */
+// Retried when the card row isn't visible yet from this connection.
 export class CardNotReady extends Error {}
 
-/**
- * Renders, uploads and marks one card GENERATED, emitting AdmitCardIssued in the
- * same tx. Idempotent: anything not QUEUED is skipped. The PDF key is
- * deterministic per (applicant, version), so a crash after upload but before
- * commit (see the chaos point) just overwrites the same object on retry.
- */
+// No photo on file: card stays QUEUED and an operator is alerted.
+export class MissingPhoto extends Error {
+  constructor(readonly applicationNo: string) {
+    super(`no photo on file for ${applicationNo}; admit card not issued`);
+  }
+}
+
+// Idempotent (non-QUEUED is skipped); the PDF key is deterministic per (applicant, version),
+// so a crash after upload but before commit just overwrites the same object on retry.
 export async function generateCard(cardId: string): Promise<'generated' | 'skipped'> {
   return db.transaction(async (tx) => {
     const res = await tx.execute(sql`
@@ -109,7 +112,7 @@ export async function generateCard(cardId: string): Promise<'generated' | 'skipp
       join allocation.seats s on s.id = sa.seat_id
       join allocation.centres ce on ce.id = sa.centre_id
       join allocation.shifts sh on sh.id = sa.shift_id
-      join allocation.candidates k on k.applicant_id = c.applicant_id
+      join allocation.candidates k on k.id = c.applicant_id
       where c.id = ${cardId}
       for update of c skip locked`);
     // SKIP LOCKED: if a bulk chunk and an urgent job race for the same card, the loser skips
@@ -122,8 +125,11 @@ export async function generateCard(cardId: string): Promise<'generated' | 'skipp
     }
     if (row.status !== 'QUEUED') return 'skipped';
 
-    // A missing photo shouldn't block issuance; the card renders without it.
-    const photo = row.photo_key ? await storage.get(row.photo_key).catch(() => undefined) : undefined;
+    // The brief requires a photo on every card. Registration only lets photo-complete applicants
+    // into the snapshot, so a missing one is a defect: refuse to print, leave the card QUEUED.
+    if (!row.photo_key) throw new MissingPhoto(row.application_no);
+    // A failed read throws too, so the job retries instead of printing a card with an empty box.
+    const photo = await storage.get(row.photo_key);
     const pdf = await renderAdmitCard({
       applicationNo: row.application_no,
       name: row.name,
@@ -139,7 +145,7 @@ export async function generateCard(cardId: string): Promise<'generated' | 'skipp
       verifyUrl: `${PUBLIC_BASE_URL}/verify/admit-card/${row.qr_token}`,
       photo,
     });
-    const pdfKey = `admit-cards/${row.applicant_id}/v${row.version}.pdf`;
+    const pdfKey = `allocation/admit-cards/${cardId}.pdf`;
     await storage.put(pdfKey, pdf, 'application/pdf');
     await chaosPoint('admitcard.after_upload');
     await tx
@@ -156,13 +162,7 @@ export async function generateCard(cardId: string): Promise<'generated' | 'skipp
   });
 }
 
-/**
- * Revokes the live card and inserts version+1 as QUEUED, inside the caller's tx.
- * Returns the id to generate (caller enqueues after commit). If the live card
- * is still QUEUED it hasn't been rendered yet, so it will pick up the new data
- * anyway and is returned as-is. Revoke-then-insert order keeps the
- * one-live-card-per-applicant index satisfied.
- */
+// Revoke-then-insert keeps the one-live-card-per-applicant index satisfied; a still-QUEUED card is reused as-is.
 export async function reissueCard(tx: Tx, applicantId: string, reason: string): Promise<string | undefined> {
   const now = await clock.now();
   const [live] = await tx
@@ -201,12 +201,8 @@ export async function reissueCard(tx: Tx, applicantId: string, reason: string): 
   return newId;
 }
 
-/**
- * Re-renders already-issued cards as a bulk-priority run, as an operator would after fixing
- * the card template. Version and QR token are unchanged, so no card becomes invalid and no
- * message goes out. Used by scenario 5 to create a realistic 19k-card backlog for an urgent
- * reissue to overtake. `exclude` keeps one candidate out so their card can be reissued.
- */
+// Re-render without bumping version or QR token, so no card is invalidated and no message is sent.
+// `exclude` keeps one candidate out so scenario 5 can reissue theirs urgently over the backlog.
 export async function rerenderCards(opts: { limit?: number; exclude?: string[] } = {}) {
   const runId = randomUUID();
   const now = await clock.now();
@@ -225,18 +221,14 @@ export async function rerenderCards(opts: { limit?: number; exclude?: string[] }
     return n;
   });
   await enqueueChunks(runId);
-  return { runId, total, chunks: Math.ceil(total / CARD_CHUNK) };
+  return { id: runId, total, chunks: Math.ceil(total / CARD_CHUNK) };
 }
 
 export async function enqueueUrgentCard(cardId: string) {
   await getQueue(URGENT_CARD_QUEUE).add('card', { cardId }, { jobId: `card-${cardId}`, priority: PRIORITY.urgent });
 }
 
-/**
- * Self-healing pass (every 20s): re-enqueues urgent cards stuck QUEUED > 20s and
- * the remaining chunks of runs RUNNING > 2min. The per-minute bucket in the jobId
- * makes each sweep's job distinct from the possibly-lost original.
- */
+// Self-heal every 20s; the per-minute bucket in the jobId makes each sweep's job distinct from a lost original.
 export async function sweepCards() {
   const bucket = Math.floor(Date.now() / 60_000);
   const urgent = await db.execute(sql`
@@ -252,21 +244,22 @@ export async function sweepCards() {
   return { urgent: urgent.rows.length, chunks };
 }
 
-/** Candidate-facing status of their latest card, including a queue position estimate for bulk runs. Download URL is short-lived. */
+// Download URL is short-lived; queue position is only an estimate for bulk runs.
 export async function cardStatus(applicantId: string) {
   const res = await db.execute(sql`
-    select id, version, status, run_id, chunk_no, pdf_key, qr_token, generated_at, revoke_reason
+    select id, assignment_id, version, status, run_id, chunk_no, pdf_key, qr_token, generated_at, revoke_reason
     from allocation.admit_cards where applicant_id = ${applicantId} order by version desc limit 1`);
   const c = res.rows[0] as any;
-  if (!c) return { state: 'NOT_SCHEDULED' as const };
+  if (!c) return { applicantId, state: 'NOT_SCHEDULED' as const };
+  const ids = { id: c.id as string, applicantId, assignmentId: c.assignment_id as string };
   if (c.status === 'GENERATED') {
-    return { state: 'READY' as const, version: c.version, generatedAt: c.generated_at, verifyToken: c.qr_token, downloadUrl: await storage.signedUrl(c.pdf_key) };
+    return { ...ids, state: 'READY' as const, version: c.version, generatedAt: c.generated_at, verifyToken: c.qr_token, downloadUrl: await storage.signedUrl(c.pdf_key) };
   }
   if (c.status === 'QUEUED' && c.run_id) {
     const ahead = await db.execute(sql`
       select count(*)::int as n from allocation.admit_cards where run_id = ${c.run_id} and status = 'QUEUED' and chunk_no < ${c.chunk_no}`);
-    return { state: 'QUEUED' as const, version: c.version, cardsAhead: (ahead.rows[0] as any).n };
+    return { ...ids, runId: c.run_id as string, state: 'QUEUED' as const, version: c.version, cardsAhead: (ahead.rows[0] as any).n };
   }
-  if (c.status === 'QUEUED') return { state: 'QUEUED' as const, version: c.version, cardsAhead: 0, priority: 'urgent' };
-  return { state: 'REVOKED' as const, version: c.version, reason: c.revoke_reason };
+  if (c.status === 'QUEUED') return { ...ids, state: 'QUEUED' as const, version: c.version, cardsAhead: 0, priority: 'urgent' };
+  return { ...ids, state: 'REVOKED' as const, version: c.version, reason: c.revoke_reason };
 }

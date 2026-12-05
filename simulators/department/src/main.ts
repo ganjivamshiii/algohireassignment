@@ -1,12 +1,4 @@
-/**
- * Department webhook receiver simulator: verifies the HMAC signature, dedupes by
- * deliveryId, and records seq numbers so scenarios can assert ordered, gap-free,
- * exactly-once-applied delivery.
- *
- * Faults (POST /_faults): `down: [deptId | '*']` makes those departments return
- * 503 so the results service must back off and retry.
- * Inspection: GET /_received (per-department counts, gaps, duplicates, bad signatures).
- */
+// Department webhook simulator. Faults: down (503 per dept or '*'). Inspect via /_received: gaps, dupes, bad signatures.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 
@@ -14,7 +6,7 @@ const PORT = Number(process.env.PORT ?? 4005);
 const secretFor = (dept: string) => `demo-secret-${dept}`;
 
 let down = new Set<string>();
-const received = new Map<string, { deliveryId: string; seq: number; revisionNo: number; added: number; removed: number; at: string }[]>();
+const received = new Map<string, { id: string; seq: number; revisionNo: number; added: number; removed: number; at: string }[]>();
 let duplicates = 0;
 let badSignatures = 0;
 
@@ -33,11 +25,11 @@ app.post('/hooks/:dept', (req, res) => {
   }
   const list = received.get(dept) ?? [];
   const b = req.body;
-  if (list.some((x) => x.deliveryId === b.deliveryId)) {
+  if (list.some((x) => x.id === b.id)) {
     duplicates++;
     return void res.json({ ok: true, duplicate: true });
   }
-  list.push({ deliveryId: b.deliveryId, seq: b.seq, revisionNo: b.revisionNo, added: b.added.length, removed: b.removed.length, at: new Date().toISOString() });
+  list.push({ id: b.id, seq: b.seq, revisionNo: b.revisionNo, added: b.added.length, removed: b.removed.length, at: new Date().toISOString() });
   received.set(dept, list);
   res.json({ ok: true });
 });

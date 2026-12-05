@@ -4,6 +4,7 @@ export interface Session {
   token: string;
   role: string;
   applicantId?: string;
+  staffId?: string;
   applicationNo?: string;
   username?: string;
 }
@@ -59,7 +60,7 @@ function safeJson(t: string) {
 
 export async function login(body: Record<string, string>): Promise<Session> {
   const r = await api<any>('registration', '/auth/login', { body, auth: false });
-  const s: Session = { token: r.token, role: r.role, applicantId: r.applicantId, applicationNo: body.applicationNo, username: body.username };
+  const s: Session = { token: r.token, role: r.role, applicantId: r.applicantId, staffId: r.staffId, applicationNo: body.applicationNo, username: body.username };
   setSession(s);
   return s;
 }

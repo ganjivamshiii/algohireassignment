@@ -1,9 +1,4 @@
-/**
- * Shared exam-day setup for scoring/results scenarios: builds the hub plan with
- * the standard fault mix (EXAM_FAULTS), uploads sheets, drains the human review
- * queue, and drives scoring to completeness. Helpers are idempotent so scenarios
- * can run in any order.
- */
+// Shared exam-day setup; helpers are idempotent so scoring/results scenarios can run in any order.
 import { call, sleep, urls, waitFor } from '../client';
 import type { Report } from '../report';
 import { ensureCommitted, ensureSnapshot } from './s02-allocation';
@@ -16,7 +11,7 @@ export async function scoringStatus(admin: string) {
 
 export function sheetCount(status: any, read?: string, flag?: string) {
   return (status.sheets as any[])
-    .filter((s) => (!read || s.read_status === read) && (!flag || s.flag === flag))
+    .filter((s) => (!read || s.readStatus === read) && (!flag || s.flag === flag))
     .reduce((a, s) => a + s.n, 0);
 }
 
@@ -50,14 +45,14 @@ export async function ensureUploaded(r: Report, ctx: { seed: number; admin: stri
   const up = await call('POST', `${urls.hub}/_control/upload`, { body: { batchSize: 500, breakAfter: EXAM_FAULTS.breakAfter, duplicateBatch: true } });
   r.step(`hub upload started: ${up.body.sheets} sheets in ${up.body.batches} batches; connection set to drop after ${EXAM_FAULTS.breakAfter} sheets`);
   const broken = await waitFor('upload breaks', async () => {
-    const s = (await call('GET', `${urls.hub}/_control/runs/${up.body.runId}`)).body;
+    const s = (await call('GET', `${urls.hub}/_control/runs/${up.body.id}`)).body;
     return s.status === 'BROKEN' || s.status === 'DONE' ? s : undefined;
   }, 120_000);
   r.check('upload broke halfway through the first batch', broken.status === 'BROKEN', broken);
   r.step(`hub resumes upload: ${broken.error}`);
-  await call('POST', `${urls.hub}/_control/runs/${up.body.runId}/resume`);
+  await call('POST', `${urls.hub}/_control/runs/${up.body.id}/resume`);
   const done = await waitFor('upload finished', async () => {
-    const s = (await call('GET', `${urls.hub}/_control/runs/${up.body.runId}`)).body;
+    const s = (await call('GET', `${urls.hub}/_control/runs/${up.body.id}`)).body;
     if (s.status === 'BROKEN') throw new Error(s.error);
     return s.status === 'DONE' ? s : undefined;
   }, 900_000, 1000);

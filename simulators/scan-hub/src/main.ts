@@ -1,18 +1,5 @@
-/**
- * Exam-day scan hub simulator. Builds a deterministic exam plan from the
- * allocation roster (seeded responses, absentees), sends attendance and uploads
- * OMR sheets to scoring using the batch/manifest protocol.
- *
- * Faults (via /_control/* request bodies):
- *  - exam: absentRate, unreadable (illegible sheets -> human review), corrupt
- *    (garbage images), sheetsForAbsent (sheets for candidates marked absent);
- *  - attendance: offlineCentres holds those centres' attendance, then
- *    /attendance/release sends it late, reversed, with a stale ABSENT copy
- *    (tests last-writer-wins by recordedAt);
- *  - upload: breakAfter drops the connection mid-batch (resume via
- *    /runs/:id/resume), duplicateBatch re-uploads the first batch under a new ref;
- *  - rescan: re-uploads corrected images for previously corrupt sheets.
- */
+// Scan-hub simulator. Faults: absentRate, unreadable, corrupt, sheetsForAbsent, offlineCentres, breakAfter,
+// duplicateBatch, rescan. Plan is seeded so runs are deterministic.
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { OPTIONS, QUESTIONS, renderSheet, rng, sha256 } from '@ph/common';
@@ -72,22 +59,22 @@ async function buildPlan(o: { seed: number; absentRate: number; unreadable: numb
     const page = await api('GET', `${ALLOC}/admin/roster?limit=5000&after=${after}`, admin);
     if (!page.length) break;
     roster.push(...page);
-    after = page[page.length - 1].application_no;
+    after = page[page.length - 1].applicationNo;
     if (o.limit && roster.length >= o.limit) break;
   }
   const keys = new Map<number, string[]>();
   for (const s of [1, 2, 3]) keys.set(s, (await api('GET', `${SCORING}/keys/${s}`, admin)).items.map((i: any) => i.accepted[0]));
   const cands: Cand[] = roster.slice(0, o.limit ?? roster.length).map((x) => {
-    const r = rng(o.seed ^ hashStr(x.application_no));
-    const ability = 0.25 + r.next() * 0.65 - (x.shift_id === 2 ? 0.08 : 0);
-    const key = keys.get(x.shift_id)!;
+    const r = rng(o.seed ^ hashStr(x.applicationNo));
+    const ability = 0.25 + r.next() * 0.65 - (x.shiftId === 2 ? 0.08 : 0);
+    const key = keys.get(x.shiftId)!;
     let responses = '';
     for (let q = 0; q < QUESTIONS; q++) {
       if (r.chance(0.08)) responses += '-';
       else if (r.chance(ability)) responses += key[q];
       else responses += r.pick(OPTIONS.filter((op) => op !== key[q]));
     }
-    return { applicationNo: x.application_no, centreCode: x.centre_code, shiftId: x.shift_id, present: !r.chance(o.absentRate), legible: true, corrupt: false, responses };
+    return { applicationNo: x.applicationNo, centreCode: x.centreCode, shiftId: x.shiftId, present: !r.chance(o.absentRate), legible: true, corrupt: false, responses };
   });
   const pr = rng(o.seed + 99);
   const present = cands.filter((c) => c.present);
@@ -154,7 +141,7 @@ async function releaseAttendance() {
   return { releasedGroups: toSend.length };
 }
 
-/** Opens (or resumes) a batch and uploads only the sheets the server reports missing, with bounded concurrency. */
+// Uploads only what the server reports missing, so an interrupted batch resumes instead of restarting.
 async function uploadBatch(run: NonNullable<ReturnType<typeof runs.get>>, hubToken: string, ref: string, nos: string[], breakAfter?: number, concurrency = 16) {
   const byNo = new Map(plan!.cands.map((c) => [c.applicationNo, c]));
   const bytes = new Map(nos.map((n, i) => [i + 1, sheetBytes(byNo.get(n)!)]));
@@ -173,13 +160,13 @@ async function uploadBatch(run: NonNullable<ReturnType<typeof runs.get>>, hubTok
           return;
         }
         sentThisCall++;
-        await api('PUT', `${SCORING}/hub/batches/${state.batchId}/sheets/${i}`, hubToken, undefined, bytes.get(i)!);
+        await api('PUT', `${SCORING}/hub/batches/${state.id}/sheets/${i}`, hubToken, undefined, bytes.get(i)!);
         run.uploaded++;
       }
     }),
   );
   if (broken) throw new Error(`connection lost after ${sentThisCall} sheets of batch ${ref}`);
-  return api('POST', `${SCORING}/hub/batches/${state.batchId}/complete`, hubToken);
+  return api('POST', `${SCORING}/hub/batches/${state.id}/complete`, hubToken);
 }
 
 async function executeRun(id: string, breakAfter?: number) {
@@ -230,14 +217,14 @@ app.post('/_control/upload', (req, res) => {
   for (let i = 0; i < nos.length; i += size) batches.push({ ref: `${prefix}-${i / size}`, nos: nos.slice(i, i + size) });
   runs.set(id, { id, status: 'QUEUED', hubId: 'HUB01', batches, uploaded: 0, duplicate: Boolean(req.body?.duplicateBatch) });
   void executeRun(id, req.body?.breakAfter === undefined ? undefined : Number(req.body.breakAfter));
-  res.status(202).json({ runId: id, sheets: nos.length, batches: batches.length });
+  res.status(202).json({ id, sheets: nos.length, batches: batches.length });
 });
 
 app.post('/_control/runs/:id/resume', (req, res) => {
   const run = runs.get(req.params.id);
   if (!run) return void res.status(404).json({ error: 'no run' });
   void executeRun(run.id);
-  res.status(202).json({ runId: run.id });
+  res.status(202).json({ id: run.id });
 });
 
 app.get('/_control/runs/:id', (req, res) => {

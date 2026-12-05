@@ -1,7 +1,4 @@
-/**
- * Scenario 4: admit-card generation with the card worker killed partway through
- * (chaos point), verifying the run completes with no gaps and no duplicate cards.
- */
+// Scenario 4: killing the card worker mid-run must still finish with no gaps and no duplicate cards.
 import { call, sleep, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
 import { ensureCommitted, ensureSnapshot } from './s02-allocation';
@@ -11,7 +8,7 @@ export async function scenario04(r: Report, ctx: { seed: number; admin: string }
   await ensureCommitted(r, ctx.admin);
 
   const start = await call('POST', `${urls.allocation}/admin/admit-cards/runs`, { token: ctx.admin });
-  const { runId, total } = start.body;
+  const { id: runId, total } = start.body;
   r.step(`card run ${runId}: ${total} cards queued`);
   if (total === 0) {
     r.step('every seated candidate already has a live card (earlier run); checking invariants only');

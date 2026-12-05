@@ -2,12 +2,8 @@ import { getQueue, startWorker } from '@ph/common';
 import { generateCard, processChunk, sweepCards } from './cards';
 import { CARD_QUEUE, URGENT_CARD_QUEUE } from './db';
 
-/**
- * Admit-card worker. Bulk `chunk` jobs (500 cards each) run on the main queue; urgent single
- * reissues (photo change, relocation) run on their own queue with reserved slots. Priority
- * alone isn't enough: a priority only matters when a slot frees up, and a bulk chunk can hold
- * a slot for tens of seconds. Also owns the 20s sweep that re-enqueues stuck work.
- */
+// Urgent reissues get their own queue and reserved slots: priority alone fails because a bulk chunk
+// can hold a slot for tens of seconds. Also runs the 20s sweep that re-enqueues stuck work.
 startWorker<{ runId?: string; chunkNo?: number; cardId?: string }>(
   CARD_QUEUE,
   async (job) => {

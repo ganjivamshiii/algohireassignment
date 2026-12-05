@@ -95,12 +95,13 @@ rest of the collection uses.
                        ("results", "resultsUrl"), ("notifications", "notificationsUrl"), ("payment gateway sim", "gatewayUrl"),
                        ("scan hub sim", "hubUrl"), ("sms vendor sim", "smsUrl"), ("department sim", "deptUrl")]],
     *[req(f"Login · {role}", "POST", "{{registrationUrl}}/auth/login",
-          f"Staff login for the **{role}** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+          f"Staff login for the **{role}** role (demo account). Returns `{{token, role, staffId}}`: a JWT signed with the platform secret (every service verifies it locally — there is no session store) and `staffId`, the demo user's fixed uuid. A session has no id of its own.",
           body={"username": u, "password": p},
           tests=ok(200, f"""
 const j = pm.response.json();
 pm.test("token returned", () => pm.expect(j.token).to.be.a("string"));
 pm.test("role is {role}", () => pm.expect(j.role).to.eql("{role}"));
+pm.test("staffId points at who logged in", () => pm.expect(j.staffId).to.be.a("string"));
 pm.collectionVariables.set("{var}", j.token);
 """))
       for role, u, p, var in [("admin", "admin", "admin123", "adminToken"), ("expert", "expert", "expert123", "expertToken"),
@@ -122,11 +123,13 @@ pm.collectionVariables.set("applicationNo", c.applicationNo);
 pm.collectionVariables.set("dob", c.dob);
 """)),
     req("Login · candidate", "POST", "{{registrationUrl}}/auth/login", """
-Candidates log in with **application number + date of birth**. The token carries `applicantId`
-and `applicationNo`, and every service uses them to make sure a candidate can only ever see their own data.
+Candidates log in with **application number + date of birth**. Response: `{token, role, applicantId}`.
+The token carries `applicantId` and `applicationNo`, and every service uses them to make sure a
+candidate can only ever see their own data.
 """, body={"applicationNo": "{{applicationNo}}", "dob": "{{dob}}"}, tests=ok(200, """
 const j = pm.response.json();
 pm.test("candidate role", () => pm.expect(j.role).to.eql("candidate"));
+pm.test("applicantId is the picked applicant", () => pm.expect(j.applicantId).to.eql(pm.collectionVariables.get("applicantId")));
 pm.collectionVariables.set("candidateToken", j.token);
 """)),
 ])
@@ -141,11 +144,14 @@ registration = folder("01 · Registration & payments", """
 - *Signals are monotonic*: gateway callbacks may arrive late, twice, or never. SUCCESS beats FAILED; a
   second capture becomes `DUPLICATE` and is refunded automatically; a missing callback is found by the
   reconciler polling the gateway.
+- *Complete application*: fee settled (PAID/WAIVED) **and** a photo uploaded. Only complete
+  applications go into the snapshot, get a seat and an admit card — the photo is mandatory.
 - *Snapshot*: closing registration writes one immutable, hashed file that downstream services import.
 """, [
     req("Register a new applicant", "POST", "{{registrationUrl}}/applicants", """
-Creates an applicant. Fails with **409** once registration has closed (the seeded stack is already
-closed after scenario 1, so 409 is the expected answer there — the test accepts both).
+Creates an applicant. Response: `{id, applicationNo, feeStatus}` (`id` is the applicant's uuid).
+Fails with **409** once registration has closed (the seeded stack is already closed after scenario 1,
+so 409 is the expected answer there — the test accepts both). Next: upload a photo and pay the fee.
 """, body={"name": "Postman Learner", "dob": "2001-04-15", "phone": "9876543210", "email": "learner@example.com",
            "districtPrefs": [3, 7, 12], "pwd": False, "needsScribe": False},
         tests="""
@@ -155,6 +161,23 @@ if (pm.response.code === 201) {
   pm.collectionVariables.set("newApplicantId", a.id);
   pm.collectionVariables.set("newApplicationNo", a.applicationNo);
   pm.test("application number assigned", () => pm.expect(a.applicationNo).to.match(/^PH\\d{7}$/));
+}
+"""),
+    req("Upload photo (new applicant, mandatory)", "POST", "{{registrationUrl}}/applicants/{{newApplicantId}}/photo", """
+**The photo is mandatory.** An application is complete only when the fee is settled (PAID/WAIVED)
+**and** a photo is uploaded; only complete applications go into the snapshot, get a seat and an admit
+card. A fee-settled applicant without a photo is left out (and counted in a `registration.incomplete`
+alert). Response `{id, photoKey, photoVersion}` where `id` is the applicant. Candidates do this with
+their own token; admin is used here so the step runs without a second login. 404 when registration
+was already closed and no applicant was created above.
+""", token="adminToken",
+        body={"imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "contentType": "image/png"},
+        tests="""
+pm.test("photo stored, or no new applicant", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+if (pm.response.code === 200) {
+  const j = pm.response.json();
+  pm.test("id is the new applicant", () => pm.expect(j.id).to.eql(pm.collectionVariables.get("newApplicantId")));
+  pm.test("first photo version", () => pm.expect(j.photoVersion).to.be.above(0));
 }
 """),
     req("Register · invalid body (expect 400)", "POST", "{{registrationUrl}}/applicants",
@@ -172,14 +195,18 @@ outbox *in the same transaction*. Allocation consumes it and re-issues the admit
 priority (scenario 5). Check *04 · Admit cards → My admit card* a few seconds later: version goes up.
 """, token="candidateToken",
         body={"imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "contentType": "image/png"},
-        tests=ok(200, 'pm.test("photo version increased", () => pm.expect(pm.response.json().photoVersion).to.be.above(0));')),
+        tests=ok(200, """
+const j = pm.response.json();
+pm.test("id is the applicant", () => pm.expect(j.id).to.eql(pm.collectionVariables.get("applicantId")));
+pm.test("photo version increased", () => pm.expect(j.photoVersion).to.be.above(0));
+""")),
     req("Start exam-fee payment (new applicant)", "POST", "{{registrationUrl}}/applicants/{{newApplicantId}}/payments", """
 Opens (or resumes) the ₹500 order at the gateway. Only works for the applicant you created above
-(seeded applicants have already paid). Run it twice: the second call returns the **same** `paymentId`
-with `resumed: true`.
+(seeded applicants have already paid). Response: `{id, applicantId, status, amount, payUrl, resumed}`
+where `id` is the payment id. Run it twice: the second call returns the **same** `id` with `resumed: true`.
 """, token="adminToken", tests="""
 pm.test("order opened or resumed", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 403, 404, 409]));
-if (pm.response.code < 300) pm.collectionVariables.set("newPaymentId", pm.response.json().paymentId);
+if (pm.response.code < 300) pm.collectionVariables.set("newPaymentId", pm.response.json().id);
 """),
     req("Gateway · customer pays (simulator)", "POST", "{{gatewayUrl}}/orders/{{newPaymentId}}/pay", """
 Plays the customer on the gateway's checkout page. The simulator then sends a **signed callback**
@@ -200,7 +227,8 @@ other switches: `createDelayMs` (timeouts), `dropCallbacks`, `holdLastCallback`,
     req("Admin · list applicants", "GET", "{{registrationUrl}}/admin/applicants?limit=20", "Paged admin list; filter with `feeStatus`.",
         token="adminToken", tests=ok()),
     req("Admin · close registration (snapshot)", "POST", "{{registrationUrl}}/admin/registration/close", """
-Queues the snapshot job (idempotent: fixed jobId). It streams paid applicants into a gzipped NDJSON
+Queues the snapshot job (idempotent: fixed jobId). It streams complete applications (fee settled
+and photo uploaded; the rest raise a `registration.incomplete` alert) into a gzipped NDJSON
 file in object storage, records its sha256, and emits **RegistrationClosed**. Allocation, results and
 notifications import from that file and verify the hash.
 """, token="adminToken", tests=ok(202)),
@@ -227,13 +255,13 @@ so ground seats stay available; overflow to the district with most free seats.
 **Determinism**: a VERIFY run recomputes from the same inputs and must produce the same hash.
 A second COMMIT for the same snapshot is refused (409) by a partial unique index.
 """, [
-    req("Commit allocation run", "POST", "{{allocationUrl}}/admin/allocation/runs", "Request a COMMIT. On the seeded stack it's already done, so expect **409** with the existing run id — that's the guard working.",
+    req("Commit allocation run", "POST", "{{allocationUrl}}/admin/allocation/runs", "Request a COMMIT (202 `{id, kind}`). On the seeded stack it's already done, so expect **409** `{error, runId}` where `runId` points at the existing committed run — that's the guard working.",
         token="adminToken", body={"kind": "COMMIT"},
         tests='pm.test("accepted or already committed", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));'),
     req("Verify allocation run", "POST", "{{allocationUrl}}/admin/allocation/runs", "Recompute without writing and compare hashes.",
         token="adminToken", body={"kind": "VERIFY"}, tests="""
 pm.test("queued", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));
-if (pm.response.code === 202) pm.collectionVariables.set("allocationRunId", pm.response.json().runId);
+if (pm.response.code === 202) pm.collectionVariables.set("allocationRunId", pm.response.json().id);
 """),
     req("Runs list", "GET", "{{allocationUrl}}/admin/allocation/runs", "Each run: kind, hashes, counts. A VERIFY's `detail.matches` should be true.",
         token="adminToken", tests=ok(200, """
@@ -241,7 +269,7 @@ const runs = pm.response.json();
 const v = runs.find(r => r.kind === "VERIFY" && r.status === "DONE");
 if (v) pm.test("verify matches commit", () => pm.expect(v.detail.matches).to.eql(true));
 """)),
-    req("Centre occupancy", "GET", "{{allocationUrl}}/admin/centres/occupancy", "Seats vs assigned per centre and shift. Invariant 2: assigned ≤ seats.",
+    req("Centre occupancy", "GET", "{{allocationUrl}}/admin/centres/occupancy", "Seats vs assigned per centre and shift: aggregate rows `{centreId, code, districtId, status, shiftId, seats, assigned, groundSeats}` (no id of their own). Invariant 2: assigned ≤ seats.",
         token="adminToken", tests=ok(200, """
 const rows = pm.response.json();
 pm.test("no centre-shift overfilled", () => pm.expect(rows.filter(r => r.assigned > r.seats).length).to.eql(0));
@@ -249,9 +277,14 @@ const busiest = rows.filter(r => r.status === "ACTIVE").sort((a, b) => b.assigne
 if (busiest) pm.collectionVariables.set("centreCode", busiest.code);
 """)),
     req("Roster (hub view, paged)", "GET", "{{allocationUrl}}/admin/roster?limit=20&after=", """
-Keyset pagination: pass the last `application_no` as `after` for the next page. Filter with `centre=`.
-Hub staff can read it (to print attendance sheets) but not change anything.
-""", token="hubToken", tests=ok()),
+Rows `{id, applicationNo, applicantId, centreCode, shiftId, seatId, centreId}` (`id` = seat assignment).
+Keyset pagination: pass the last row's `applicationNo` as `after` for the next page. Filter with `centre=`.
+Only complete applications (fee settled + photo) are seated. Hub staff can read it (to print attendance
+sheets) but not change anything.
+""", token="hubToken", tests=ok(200, """
+const rows = pm.response.json();
+if (rows.length) pm.test("camelCase row", () => pm.expect(rows[0]).to.include.keys("id", "applicationNo", "applicantId", "centreCode", "shiftId"));
+""")),
     req("Audit · allocation invariants", "GET", "{{allocationUrl}}/_audit/invariants",
         "No overfill, one seat per candidate and vice versa, accessibility met, cards consistent, nobody seated at a cancelled centre.",
         token="adminToken", tests="""
@@ -267,8 +300,8 @@ crash loses at most the card in flight (scenario 4). Each card has a QR token; t
 calls the public verify endpoint. Only the **latest** version at an **active** centre verifies.
 """, [
     req("Start card run (bulk)", "POST", "{{allocationUrl}}/admin/admit-cards/runs",
-        "Creates cards for everyone seated who doesn't have a live card yet. Safe to call again — it only fills gaps.",
-        token="adminToken", tests=ok(202, 'pm.collectionVariables.set("cardRunId", pm.response.json().runId);')),
+        "Creates cards for everyone seated who doesn't have a live card yet (only complete applications are seated, so a candidate without a photo gets no card). Response `{id, total, chunks}`, `id` = card run. Safe to call again — it only fills gaps.",
+        token="adminToken", tests=ok(202, 'pm.collectionVariables.set("cardRunId", pm.response.json().id);')),
     req("Card run progress", "GET", "{{allocationUrl}}/admin/admit-cards/runs/{{cardRunId}}", "Counts by status; `DONE` when nothing is QUEUED.",
         token="adminToken", tests=ok()),
     req("My admit card (candidate)", "GET", "{{allocationUrl}}/applicants/{{applicantId}}/admit-card", """
@@ -288,9 +321,11 @@ if (c.verifyToken) pm.collectionVariables.set("verifyToken", c.verifyToken);
 ⚠️ **Changes data.** Cancels the busiest centre (picked by *Centre occupancy*). In one transaction:
 retires its seats, moves every candidate (ground floor for accessibility, same shift, nearest district
 first), revokes old cards and queues new ones at urgent priority. Each moved candidate gets exactly one
-SMS. Calling it again returns the same run (`alreadyCancelled: true`). This is scenario 3.
+SMS. Response `{id, centreId, alreadyCancelled, moved, unplaced, cardsQueued}` (`id` = the RELOCATE run).
+Calling it again returns the same `id` (`alreadyCancelled: true`). This is scenario 3.
 """, token="adminToken", body={"reason": "building declared unsafe"}, tests=ok(200, """
 const j = pm.response.json();
+pm.test("relocate run id", () => pm.expect(j.id).to.be.a("string"));
 pm.test("everyone moved or reported", () => pm.expect(j.moved + j.unplaced).to.be.at.least(0));
 """)),
 ])
@@ -314,8 +349,9 @@ inject (`unreadable` faint sheets, `corrupt` images, `sheetsForAbsent`).
         "Centres report attendance. `offlineCentres` hold theirs back to send later, out of order (scenario 15).",
         body={"offlineCentres": 0}, tests=ok()),
     req("Hub sim · upload all sheets", "POST", "{{hubUrl}}/_control/upload", """
-Uploads every sheet in batches. `breakAfter` cuts the upload mid-way (resume with the runs endpoint),
-`duplicateBatch` re-sends a batch (must be harmless).
+Uploads every sheet in batches. Response `{id, sheets, batches}` (`id` = simulator run). `breakAfter`
+cuts the upload mid-way (resume with `POST /_control/runs/:id/resume`), `duplicateBatch` re-sends a
+batch (must be harmless).
 """, body={"batchSize": 500}, tests='pm.test("started", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));'),
     req("Hub sim · state", "GET", "{{hubUrl}}/_control/state", "What the simulated hubs have sent so far.", tests=ok()),
     req("Scoring status", "GET", "{{scoringUrl}}/admin/scoring/status", """
@@ -334,8 +370,9 @@ later. Marking someone ABSENT who has a sheet raises an alert instead of silentl
         tests='pm.test("accepted", () => pm.expect(pm.response.code).to.be.oneOf([200, 400, 404]));'),
     req("Hub · open upload batch", "POST", "{{scoringUrl}}/hub/batches", """
 The pre-request script draws a valid OMR answer sheet (SVG with a checksummed machine-readable layer)
-for the current candidate and puts its sha256 in the manifest. Re-opening the same `batchRef` with the
-same manifest returns the same batch (idempotent).
+for the current candidate and puts its sha256 in the manifest. Response `{id, hubId, batchRef, status,
+expected, received, missing}` (`id` = batch). Re-opening the same `batchRef` with the same manifest
+returns the same batch (idempotent).
 """, token="hubToken", body={"batchRef": "{{batchRef}}", "manifest": {"1": "{{sheetSha}}"}}, pre="""
 const no = pm.collectionVariables.get("applicationNo");
 const responses = Array.from({ length: 150 }, (_, i) => "ABCD"[(i * 7 + 3) % 4]).join("");
@@ -347,12 +384,13 @@ pm.collectionVariables.set("sheetSha", CryptoJS.SHA256(svg).toString());
 pm.collectionVariables.set("batchRef", "postman-" + no);
 """, tests=ok(200, """
 const b = pm.response.json();
-pm.collectionVariables.set("batchId", b.id || b.batchId);
+pm.collectionVariables.set("batchId", b.id);
 pm.test("sheet 1 still missing", () => pm.expect(JSON.stringify(b)).to.include("1"));
 """)),
     req("Hub · upload sheet 1 (raw SVG)", "PUT", "{{scoringUrl}}/hub/batches/{{batchId}}/sheets/1", """
-Raw bytes, not JSON: the server hashes exactly what arrives and compares with the manifest. Edit one
-character of the body and send again: **422 checksum mismatch**.
+Raw bytes, not JSON: the server hashes exactly what arrives and compares with the manifest. Response
+`{id, batchId, sheetNo, sha256}` (`id` = upload item). Edit one character of the body and send again:
+**422 checksum mismatch**.
 """, token="hubToken", raw_body="{{sheetSvg}}", content_type="image/svg+xml",
         tests='pm.test("stored (or already stored)", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));'),
     req("Hub · complete batch", "POST", "{{scoringUrl}}/hub/batches/{{batchId}}/complete",
@@ -370,7 +408,7 @@ of everything else continues (scenario 8).
 **Answer keys**: provisional key → objections (₹100, refunded if upheld) → final key → re-score →
 normalise. Every mark is traceable to (sheet, key version) — invariant 5.
 """, [
-    req("Review queue", "GET", "{{scoringUrl}}/admin/review-queue?limit=5", "Sheets needing a human. Saves the first one's id.",
+    req("Review queue", "GET", "{{scoringUrl}}/admin/review-queue?limit=5", "Sheets needing a human: `{total, items: [{id, applicationNo, shiftId, centreCode, imageKey, createdAt, applicantId}]}`. Saves the first one's id.",
         token="expertToken", tests=ok(200, """
 const q = pm.response.json();
 if (q.items.length) pm.collectionVariables.set("reviewSheetId", q.items[0].id);
@@ -381,12 +419,13 @@ pm.test("total is a number", () => pm.expect(q.total).to.be.a("number"));
         tests='pm.test("image or nothing to review", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));'),
     req("Review · submit reading", "POST", "{{scoringUrl}}/admin/review/{{reviewSheetId}}", """
 150 characters, `A`–`D` or `-` for blank. The sheet becomes `READ` (by `HUMAN`) and is scored.
+Response `{id, applicantId, status}` (`id` = the sheet).
 """, token="expertToken", body={"responses": "-" * 150},
         tests='pm.test("accepted or already reviewed", () => pm.expect(pm.response.code).to.be.oneOf([200, 404, 409]));'),
     req("Answer key (public)", "GET", "{{scoringUrl}}/keys/1", "Latest key for shift 1 with status PROVISIONAL or FINAL. `?version=` for history.",
         tests=ok()),
     req("My sheet & marks (candidate)", "GET", "{{scoringUrl}}/candidates/{{applicationNo}}/sheet",
-        "Candidate's own responses, who read the sheet (MACHINE/HUMAN), and marks against every key version.",
+        "Candidate's own responses, who read the sheet (MACHINE/HUMAN), and marks against every key version. `id` is the sheet; `scores[]` are `{id, keyId, keyVersion, keyStatus, raw, correct, wrong, blank, droppedAwarded, computedAt}`.",
         token="candidateToken", tests='pm.test("own sheet or none", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));'),
     req("File an objection (candidate)", "POST", "{{scoringUrl}}/objections", """
 Only while the key is PROVISIONAL (409 after). Same question twice returns the same objection.
@@ -395,11 +434,11 @@ pm.test("filed, or window closed", () => pm.expect(pm.response.code).to.be.oneOf
 if (pm.response.code === 201) pm.collectionVariables.set("objectionId", pm.response.json().id);
 """),
     req("Pay objection fee (₹100)", "POST", "{{registrationUrl}}/applicants/{{applicantId}}/payments", """
-Same payment machinery as the exam fee, purpose `OBJECTION:<id>`. When it succeeds, registration emits
+Same payment machinery as the exam fee, purpose `OBJECTION:<id>`; the response `id` is the payment. When it succeeds, registration emits
 **FeePaid** and scoring moves the objection from PENDING_PAYMENT to SUBMITTED.
 """, token="candidateToken", body={"objectionId": "{{objectionId}}"}, tests="""
 pm.test("order opened", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 404, 409]));
-if (pm.response.code < 300) pm.collectionVariables.set("objectionPaymentId", pm.response.json().paymentId);
+if (pm.response.code < 300) pm.collectionVariables.set("objectionPaymentId", pm.response.json().id);
 """),
     req("Gateway · pay objection fee", "POST", "{{gatewayUrl}}/orders/{{objectionPaymentId}}/pay", "Customer completes payment on the simulator.",
         body={"result": "SUCCESS"}, tests='pm.test("ok", () => pm.expect(pm.response.code).to.be.oneOf([200, 404, 409]));'),
@@ -412,7 +451,8 @@ exactly once (ObjectionUpheld → registration → gateway refund). `dropped: tr
         tests='pm.test("decided, or key already final", () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));'),
     req("Publish final keys (+ re-score)", "POST", "{{scoringUrl}}/admin/keys/final", """
 ⚠️ Starts a long process: final key per shift from the decisions, re-score every sheet in chunks
-(crash-safe, scenario 11), then normalise. Poll the process below.
+(crash-safe, scenario 11), then normalise. Response `{keys: [{id, shiftId, version}], processId}`.
+Poll the process below.
 """, token="expertToken", body={"reason": "final key after objections"}, tests="""
 pm.test("started or already final", () => pm.expect(pm.response.code).to.be.oneOf([200, 202, 409]));
 if (pm.response.code < 300 && pm.response.json().processId) pm.collectionVariables.set("processId", pm.response.json().processId);
@@ -452,12 +492,19 @@ if (r.length) pm.collectionVariables.set("revisionNo", r[r.length - 1].revisionN
 """)),
     req("Schedule a revision", "POST", "{{resultsUrl}}/admin/results/revisions", """
 ⚠️ Publishes results. Needs FINAL keys and a normalisation version. `publishAt` in the future keeps it
-invisible until then; a correction (revision ≥ 2) must have a reason.
+invisible until then; a correction (revision ≥ 2) must have a reason. Response
+`{id, revisionNo, publishAt, candidates, changed?, meritHash}` (`id` = the revision).
 """, token="adminToken", body={"normVersionId": "{{normVersionId}}", "publishAt": "2026-12-31T10:00:00Z", "reason": "Result published"},
-        tests='pm.test("scheduled or refused with a reason", () => pm.expect(pm.response.code).to.be.oneOf([201, 400, 404, 409]));'),
+        tests="""
+pm.test("scheduled or refused with a reason", () => pm.expect(pm.response.code).to.be.oneOf([201, 400, 404, 409]));
+if (pm.response.code === 201) pm.collectionVariables.set("revisionNo", pm.response.json().revisionNo);
+"""),
     req("Merit list (top 20)", "GET", "{{resultsUrl}}/admin/results/revisions/{{revisionNo}}/merit?limit=20",
-        "Ranked by normalised marks, then fewer wrong answers, then earlier date of birth. Departments filled round-robin by vacancies.",
-        token="adminToken", tests='pm.test("readable", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));'),
+        "Ranked by normalised marks, then fewer wrong answers, then earlier date of birth. Departments filled round-robin by vacancies. `{revisionId, revisionNo, meritHash, rows: [{id, applicationNo, applicantId, rank, raw, normalised, wrong, departmentId}]}`.",
+        token="adminToken", tests="""
+pm.test("readable", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));
+if (pm.response.code === 200 && pm.response.json().rows.length) pm.test("camelCase merit row", () => pm.expect(pm.response.json().rows[0]).to.include.keys("id", "applicationNo", "departmentId"));
+"""),
     req("Public result lookup (application no + DOB)", "GET", "{{resultsUrl}}/results/{{applicationNo}}?dob={{dob}}", """
 What candidates hit at the announced minute. 404 `NOT_PUBLISHED` before then. Cached privately for 30s.
 """, tests="""
@@ -470,11 +517,15 @@ if (pm.response.code === 200) pm.test("has rank", () => pm.expect(pm.response.js
         tests=ok(404)),
     req("My result (candidate token)", "GET", "{{resultsUrl}}/results/{{applicationNo}}", "Logged-in candidates don't need the DOB.",
         token="candidateToken", tests='pm.test("published or not yet", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));'),
-    req("Department · its selections", "GET", "{{resultsUrl}}/departments/DEPT01/selections", "A department sees only its own selections (403 for another id).",
+    req("Department · its selections", "GET", "{{resultsUrl}}/departments/DEPT01/selections", "A department sees only its own selections (403 for another id). `{departmentId, revisionId, revisionNo, selections: [{id, applicationNo, applicantId, rank}]}`; `DEPT01` is the department's id.",
         token="deptToken", tests=ok()),
     req("Department · notifications feed", "GET", "{{resultsUrl}}/departments/DEPT01/notifications?afterSeq=0",
-        "Pull alternative to the webhook: ordered by `seq`, so a department can catch up after downtime.", token="deptToken", tests=ok()),
-    req("Admin · department deliveries", "GET", "{{resultsUrl}}/admin/departments/deliveries", "Per department: delivered vs pending, attempts, last error.",
+        "Pull alternative to the webhook: ordered by `seq`, so a department can catch up after downtime. Each item is `{id, seq, status, payload}`; `payload` is the webhook body `{id, departmentId, seq, revisionId, revisionNo, reason, publishedAt, selections, added, removed}` and its `id` (the delivery id, also the `x-ph-delivery-id` header) is what departments dedupe on.",
+        token="deptToken", tests=ok(200, """
+const items = pm.response.json();
+if (items.length) pm.test("payload id is the delivery id", () => pm.expect(items[0].payload.id).to.eql(items[0].id));
+""")),
+    req("Admin · department deliveries", "GET", "{{resultsUrl}}/admin/departments/deliveries", "Per department: delivered vs pending, attempts, last error — aggregate rows `{departmentId, status, n, maxAttempts, lastError}`.",
         token="adminToken", tests=ok()),
     req("Admin · retry pending deliveries now", "POST", "{{resultsUrl}}/admin/departments/deliveries/retry",
         "After an endpoint comes back, skip the remaining backoff. Order per department is still preserved.",
@@ -505,10 +556,10 @@ receipt in 10 minutes becomes UNCONFIRMED and is resent on WhatsApp (scenario 13
 """, [
     req("Summary", "GET", "{{notificationsUrl}}/admin/notifications/summary", "Counts by kind, ref, channel and status.", token="adminToken", tests=ok()),
     req("Reach of the result announcement", "GET", "{{notificationsUrl}}/admin/notifications/reach?kind=RESULT&ref=1",
-        "`audience` vs `reachedCandidates` (delivered on any channel), and how many needed the WhatsApp fallback.",
+        "`audience` vs `reachedCandidates` (delivered on any channel), and `viaFallback`: how many needed the WhatsApp fallback.",
         token="adminToken", tests=ok()),
     req("Messages for one candidate", "GET", "{{notificationsUrl}}/admin/notifications/candidate/{{applicationNo}}",
-        "Every message this candidate got, per channel, with sent/delivered times.", token="adminToken", tests=ok()),
+        "Every message this candidate got, per channel: `{id, applicantId, kind, ref, channel, status, sentAt, deliveredAt}`.", token="adminToken", tests=ok()),
     req("SMS vendor ledger", "GET", "{{smsUrl}}/_ledger", "What the 'carrier' accepted, delivered, silently dropped — and `duplicateMessages` (must be 0).",
         tests=ok(200, 'pm.test("no duplicate SMS", () => pm.expect(pm.response.json().duplicateMessages).to.eql(0));')),
     req("SMS vendor faults", "POST", "{{smsUrl}}/_faults", "`dropRate` (silent loss), `ratePerSec`, `down`.",
@@ -542,7 +593,7 @@ working (scenario 17). Set `version` to `null` to go back to the default.
     req("Contract rollout · back to default", "POST", "{{registrationUrl}}/_test/contracts/publish-version", "Default version again.",
         token="adminToken", body={"type": "registration.FeePaid", "version": None}, tests=ok()),
     req("Alerts", "GET", "{{registrationUrl}}/_ops/alerts", "Shared alert list: corrupt images, dead-lettered jobs, failing deliveries, unreachable candidates.",
-        tests=ok()),
+        token="adminToken", tests=ok()),
     req("Platform clock · read", "GET", "{{registrationUrl}}/_test/clock", "All services share one settable clock (a Redis offset), so tests can jump hours or days.",
         tests=ok()),
     req("Platform clock · advance 1 hour", "POST", "{{registrationUrl}}/_test/clock", "Moves every service's notion of 'now' forward.",

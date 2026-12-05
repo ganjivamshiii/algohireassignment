@@ -21,23 +21,11 @@ import { keyItems, keyVersion, latestKey } from './keys';
 import { normalisationVersions, outbox, processes, rescoreRuns, scores, sheets } from './schema';
 import { explainChange, normalise, scoreSheet, stats } from './score';
 
-/**
- * Scoring pipeline orchestration: per-sheet scoring gated on attendance,
- * key-change rescoring in chunks, and the normalisation process that publishes
- * a versioned, immutable result set to the results service.
- *
- * Process state machine (processes table):
- *   RESCORING -> NORMALISING -> DONE, with BLOCKED when scoring is incomplete.
- * Every step is driven by DB state, and a 15s sweep re-enqueues anything stuck,
- * so queue loss or worker crashes delay work but never drop it.
- */
+// Every step is driven by DB state and a 15s sweep re-enqueues anything stuck, so queue loss or worker
+// crashes delay work but never drop it. Process: RESCORING -> NORMALISING -> DONE (BLOCKED if incomplete).
 
-/**
- * Scores one sheet against `keyId` (default: the shift's latest key). Only sheets
- * of candidates marked PRESENT are scored; others are flagged and wait, since a
- * sheet for an absent candidate is a red flag. The score row is unique per
- * (sheet, key), so re-scoring with the same key is a no-op.
- */
+// Sheets of non-PRESENT candidates are flagged and wait (a sheet for an absent candidate is a red flag).
+// Unique (sheet, key) makes re-scoring with the same key a no-op.
 export async function scoreOne(sheetId: string, keyId?: string) {
   const [s] = await db.select().from(sheets).where(eq(sheets.id, sheetId));
   if (!s || s.readStatus !== 'READ' || !s.responses) return 'not-readable';
@@ -62,11 +50,7 @@ export async function scoreOne(sheetId: string, keyId?: string) {
   return 'scored';
 }
 
-/**
- * Upserts attendance from a centre. Last-writer-wins by the centre's own
- * `recordedAt`, so late or replayed uploads can't overwrite a newer correction.
- * Sheets whose attendance actually changed are re-queued for scoring.
- */
+// Last-writer-wins by the centre's own recordedAt, so late or replayed uploads can't clobber a newer correction.
 export async function recordAttendance(centreCode: string, shiftId: number, records: { applicationNo: string; status: string; recordedAt: string }[]) {
   const now = await clock.now();
   const changed: string[] = [];
@@ -88,7 +72,7 @@ export async function recordAttendance(centreCode: string, shiftId: number, reco
   return { received: records.length, applied: changed.length };
 }
 
-/** Starts a RESCORE or normalisation process. With key changes it first rescores the affected shifts; otherwise it normalises straight away. */
+// With key changes it rescores the affected shifts first; otherwise it normalises straight away.
 export async function startProcess(kind: string, reason: string, shiftKeys: { shiftId: number; keyId: string }[]) {
   const id = randomUUID();
   const now = await clock.now();
@@ -98,7 +82,7 @@ export async function startProcess(kind: string, reason: string, shiftKeys: { sh
   return id;
 }
 
-/** Materialises one rescore item per READ sheet in the shift (chunked), so progress is durable and resumable. */
+// One item per READ sheet, chunked, so progress is durable and resumable.
 async function startRescore(processId: string, shiftId: number, keyId: string) {
   const runId = randomUUID();
   await db.transaction(async (tx) => {
@@ -125,11 +109,8 @@ export async function enqueueRescoreChunks(runId: string, suffix = '') {
   return chunks.rows.length;
 }
 
-/**
- * Rescores the QUEUED items of a chunk, marking each DONE individually so a
- * crash mid-chunk (chaos point) resumes where it left off. The last chunk to
- * finish flips the run to DONE via a guarded UPDATE and advances the process.
- */
+// Each item is marked DONE individually so a mid-chunk crash resumes where it left off; the last chunk
+// flips the run to DONE via a guarded UPDATE and advances the process.
 export async function processRescoreChunk(runId: string, chunkNo: number) {
   const [run] = await db.select().from(rescoreRuns).where(eq(rescoreRuns.id, runId));
   if (!run) return 'no-run';
@@ -149,7 +130,7 @@ export async function processRescoreChunk(runId: string, chunkNo: number) {
   return { chunkNo, rescored: items.rows.length };
 }
 
-/** Advances the process once all its rescore runs are DONE. Guarded on state = RESCORING so concurrent callers advance it exactly once. */
+// Guarded on state = RESCORING so concurrent callers advance the process exactly once.
 async function maybeAdvance(processId: string) {
   const open = await db.execute(sql`select 1 from scoring.rescore_runs where process_id = ${processId} and status <> 'DONE' limit 1`);
   if (open.rows.length) return;
@@ -163,12 +144,8 @@ async function enqueueNormalise(processId: string, suffix = '') {
   await getQueue(NORMALISE_QUEUE).add('normalise', { processId }, { jobId: `normalise-${processId}${suffix}` });
 }
 
-/**
- * Gate for normalisation. A shift is ready only when its key is FINAL, no sheet
- * awaits human review or attendance, every PRESENT candidate has a sheet, and
- * every eligible sheet is scored against the latest key. Normalising early would
- * publish ranks that later shift.
- */
+// Ready only when the key is FINAL and nothing awaits review/attendance/scoring; normalising early would
+// publish ranks that later shift.
 export async function completeness() {
   const shifts = [];
   let complete = true;
@@ -196,12 +173,8 @@ export async function completeness() {
   return { complete, shifts };
 }
 
-/**
- * Computes normalised scores for all PRESENT candidates and publishes them as a
- * new normalisation version: immutable NDJSON snapshot in object storage, rows
- * in normalised_scores, and NormalisationCompleted in the outbox, in one tx.
- * If scoring is incomplete the process is parked as BLOCKED (the sweep retries).
- */
+// Snapshot, normalised_scores rows and the NormalisationCompleted outbox event commit in one tx.
+// Incomplete scoring parks the process as BLOCKED; the sweep retries.
 export async function runNormalisation(processId: string) {
   const [proc] = await db.select().from(processes).where(eq(processes.id, processId));
   if (!proc || proc.state === 'DONE') return 'done';
@@ -271,7 +244,7 @@ export async function runNormalisation(processId: string) {
   const id = randomUUID();
   const body = gzipSync(Buffer.from(out.map((o) => JSON.stringify(o)).join('\n')));
   const sha = sha256(body);
-  const snapshotKey = `normalisation/${id}.ndjson.gz`;
+  const snapshotKey = `scoring/normalisation-snapshots/${id}.ndjson.gz`;
   await storage.put(snapshotKey, body, 'application/gzip');
 
   await db.transaction(async (tx) => {
@@ -298,11 +271,8 @@ export async function runNormalisation(processId: string) {
   return { normVersionId: id, candidates: out.length };
 }
 
-/**
- * Periodic repair (every 15s): scores sheets missing a score for the latest key
- * (skipped while a rescore run for that shift is in progress), re-enqueues stuck
- * rescore runs, and retries BLOCKED/NORMALISING processes.
- */
+// Skips shifts with a rescore in progress; also re-enqueues stuck runs and retries
+// BLOCKED/NORMALISING processes.
 export async function sweepScoring() {
   const bucket = Math.floor(Date.now() / 30_000);
   let n = 0;

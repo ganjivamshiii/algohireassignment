@@ -18,47 +18,29 @@ import { config, db } from './db';
 import { gateway } from './gateway';
 import { applicants, outbox, payments, paymentSignals, refunds } from './schema';
 
-/**
- * Payment state machine for registration fees and other purposes.
- *
- * Status flow: CREATED -> PENDING -> SUCCESS | FAILED, plus SUPERSEDED (another
- * attempt for the same purpose won) and DUPLICATE (a second capture after one
- * already succeeded, which is auto-refunded). Signals from three sources
- * (gateway callback, status-query reconciliation, cancel-on-expiry) all funnel
- * through `applySignal`, which is idempotent and serialised per applicant.
- *
- * Invariant protected: at most one SUCCESS payment per (applicant, purpose),
- * and every money capture beyond that is refunded.
- */
+// All signals (callback, reconciliation, cancel-on-expiry) funnel through idempotent, per-applicant-serialised
+// applySignal. Invariant: at most one SUCCESS per (applicant, purpose); extra captures are refunded.
 
 export const REFUND_QUEUE = 'payments.refunds';
 
 type Outcome = 'SUCCESS' | 'FAILED' | 'PENDING';
 const OPEN = ['CREATED', 'PENDING'] as const;
 
-/**
- * Idempotent "pay now": returns the applicant's open payment for this purpose if
- * one exists, otherwise creates one. Locking the applicant row serialises
- * concurrent clicks so they can't each create a payment (the partial unique
- * index payments_one_live_per_purpose is the DB-level backstop).
- *
- * The gateway call happens OUTSIDE the transaction (never hold DB locks across
- * network I/O). If it fails or times out we don't know whether the order exists
- * upstream, so we schedule a reconcile instead of failing the payment.
- */
+// Applicant row lock serialises concurrent clicks (payments_one_live_per_purpose is the DB backstop).
+// Gateway call is outside the tx; on failure/timeout we reconcile since the upstream order may exist.
 export async function startPayment(applicantId: string, purpose: string, amount: number) {
   const now = await clock.now();
   const { payment, created } = await db.transaction(async (tx) => {
     const [a] = await tx.select().from(applicants).where(eq(applicants.id, applicantId)).for('update');
     if (!a) throw new HttpError(404, 'applicant not found');
     if (purpose === 'EXAM_FEE' && a.feeStatus !== 'UNPAID') {
-      throw new HttpError(409, 'fee already settled', { error: 'fee_already_settled', feeStatus: a.feeStatus });
+      throw new HttpError(409, 'fee already settled', { error: 'fee_already_settled', applicantId, feeStatus: a.feeStatus });
     }
     const [existing] = await tx
       .select()
       .from(payments)
       .where(and(eq(payments.applicantId, applicantId), eq(payments.purpose, purpose), inArray(payments.status, [...OPEN, 'SUCCESS'])));
-    if (existing?.status === 'SUCCESS') throw new HttpError(409, 'already paid', { error: 'already_paid', paymentId: existing.id });
+    if (existing?.status === 'SUCCESS') throw new HttpError(409, 'already paid', { error: 'already_paid', applicantId, paymentId: existing.id });
     if (existing) return { payment: existing, created: false };
     const [p] = await tx
       .insert(payments)
@@ -85,16 +67,8 @@ export async function startPayment(applicantId: string, purpose: string, amount:
   return { payment: fresh!, created, payUrl: payUrl ?? `${config.gatewayUrl}/orders/${payment.id}/pay` };
 }
 
-/**
- * Applies one outcome signal to a payment. Every signal is logged to
- * payment_signals (applied or not) for audit. Rules:
- *  - PENDING is informational only.
- *  - SUCCESS is terminal: a later FAILED is ignored and alerted, never applied.
- *  - First SUCCESS for (applicant, purpose) supersedes other open attempts,
- *    marks the fee PAID and emits FeePaid via the outbox, all in one tx.
- *  - A SUCCESS when another payment already succeeded becomes DUPLICATE + refund.
- * Safe to call any number of times with the same signal.
- */
+// SUCCESS is terminal (a later FAILED is alerted, never applied); first SUCCESS supersedes siblings,
+// marks fee PAID and emits FeePaid in one tx. A second capture becomes DUPLICATE + refund. Every signal is logged.
 export async function applySignal(s: {
   paymentId: string;
   outcome: Outcome;
@@ -102,6 +76,7 @@ export async function applySignal(s: {
   txnId?: string;
   raw?: unknown;
 }) {
+  let applicantId: string | undefined;
   const result = await db.transaction(async (tx) => {
     const now = await clock.now();
     const [head] = await tx.select({ applicantId: payments.applicantId }).from(payments).where(eq(payments.id, s.paymentId));
@@ -109,6 +84,7 @@ export async function applySignal(s: {
       await logSignal(tx, s, false, 'unknown payment', now);
       return { result: 'unknown_payment' as const };
     }
+    applicantId = head.applicantId;
     // Lock applicant first, then payment: same order as startPayment, so concurrent signals for
     // sibling payments of one applicant serialise here and can't both become SUCCESS.
     await tx.select({ id: applicants.id }).from(applicants).where(eq(applicants.id, head.applicantId)).for('update');
@@ -176,7 +152,8 @@ export async function applySignal(s: {
   });
   // Enqueue only after commit. If we crash before this line, sweep() finds the REQUESTED refund.
   if ('refundId' in result && result.refundId) await enqueueRefund(result.refundId);
-  return result;
+  // Identity rides along so callers (the callback response) can say which payment/applicant was touched.
+  return { ...result, paymentId: s.paymentId, applicantId };
 }
 
 async function logSignal(tx: Tx, s: Parameters<typeof applySignal>[0], applied: boolean, note: string, now: Date) {
@@ -191,10 +168,7 @@ async function logSignal(tx: Tx, s: Parameters<typeof applySignal>[0], applied: 
   });
 }
 
-/**
- * Records a refund intent inside the caller's tx. Unique on payment_id, so a
- * payment can be refunded at most once; repeat calls return the existing id.
- */
+// Unique on payment_id: a payment is refunded at most once; repeat calls return the existing id.
 export async function requestRefund(tx: Tx, paymentId: string, amount: number, reason: string): Promise<string> {
   const id = randomUUID();
   const inserted = await tx
@@ -207,17 +181,13 @@ export async function requestRefund(tx: Tx, paymentId: string, amount: number, r
   return existing!.id;
 }
 
-/** jobId keyed on refundId so repeated enqueues (sweeps, retries) collapse to one job. */
+// jobId keyed on refundId so repeated enqueues (sweeps, retries) collapse to one job.
 export async function enqueueRefund(refundId: string) {
   await getQueue(REFUND_QUEUE).add('refund', { refundId }, { jobId: `refund-${refundId}` });
 }
 
-/**
- * Calls the gateway, then marks the refund DONE and emits RefundIssued.
- * Relies on the gateway treating refundId as an idempotency key: a crash after
- * the gateway call but before commit just re-sends the same refund. The
- * REQUESTED->DONE conditional update ensures the event is emitted once.
- */
+// Relies on the gateway treating refundId as an idempotency key, so a crash before commit just re-sends.
+// The REQUESTED->DONE conditional update emits RefundIssued once.
 export async function executeRefund(refundId: string) {
   const [r] = await db.select().from(refunds).where(eq(refunds.id, refundId));
   if (!r || r.status === 'DONE') return 'noop';
@@ -241,12 +211,8 @@ export async function executeRefund(refundId: string) {
   return 'done';
 }
 
-/**
- * Pull-based recovery for lost/late callbacks: asks the gateway for the truth.
- * 404 means the order never reached the gateway, so it is safe to fail. Orders
- * older than the TTL are cancelled; the cancel response is authoritative because
- * the gateway may report the order captured in the meantime (then it's SUCCESS).
- */
+// Recovers lost callbacks by asking the gateway; 404 means the order never arrived so failing is safe.
+// The cancel response is authoritative for expired orders since it may report a late capture.
 export async function reconcile(paymentId: string) {
   const [p] = await db.select().from(payments).where(eq(payments.id, paymentId));
   if (!p || !(OPEN as readonly string[]).includes(p.status)) return 'final';
@@ -268,10 +234,7 @@ export async function reconcile(paymentId: string) {
   return 'pending';
 }
 
-/**
- * Periodic safety net: re-queues reconcile for open payments that have been
- * quiet too long, and re-queues any refund still REQUESTED (e.g. lost enqueue).
- */
+// Re-queues quiet open payments and refunds still REQUESTED (e.g. lost enqueue).
 export async function sweep() {
   const now = await clock.now();
   const stale = await db
@@ -287,10 +250,10 @@ export async function sweep() {
   return { reconcile: stale.length, refunds: pending.length };
 }
 
-/** Invariant checks over the payments ledger, used by ops and the scenario runner. Each returns up to 20 violators. */
+// Ops/scenario-runner invariant checks; each returns up to 20 violators.
 export async function auditPayments() {
   const multiPaid = await db.execute(sql`
-    select applicant_id, purpose, count(*)::int as n from registration.payments
+    select applicant_id as "applicantId", purpose, count(*)::int as n from registration.payments
     where status = 'SUCCESS' group by 1,2 having count(*) > 1`);
   const dupWithoutRefund = await db.execute(sql`
     select p.id from registration.payments p left join registration.refunds r on r.payment_id = p.id

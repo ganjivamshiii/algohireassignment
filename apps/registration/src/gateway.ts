@@ -2,12 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { httpJson } from '@ph/common';
 import { config } from './db';
 
-/**
- * HTTP client for the external payment gateway plus webhook signature checking.
- * Our payment id is used as the gateway orderId (and refundId as its refund key),
- * so every call is naturally idempotent on the gateway side. Short timeouts:
- * callers treat a timeout as "unknown" and reconcile later rather than block.
- */
+// Our payment/refund ids are the gateway's order/refund keys, so every call is idempotent upstream.
+// Short timeouts: a timeout means "unknown" and is reconciled later instead of blocking.
 export const gateway = {
   createOrder(orderId: string, amount: number, meta: Record<string, string>) {
     return httpJson<{ orderId: string; payUrl: string }>(`${config.gatewayUrl}/orders`, {
@@ -36,7 +32,7 @@ export const gateway = {
   },
 };
 
-/** HMAC-SHA256 over the raw request body; constant-time compare to avoid timing leaks. */
+// Constant-time compare avoids timing leaks.
 export function verifySignature(rawBody: string, signature: string | undefined): boolean {
   if (!signature) return false;
   const expected = createHmac('sha256', config.gatewaySecret).update(rawBody).digest('hex');

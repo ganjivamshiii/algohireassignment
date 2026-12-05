@@ -1,4 +1,4 @@
-/** Collects scenario steps and PASS/FAIL checks and prints them as they happen. */
+// Prints steps and PASS/FAIL as they happen so a hung scenario still shows how far it got.
 export interface Check {
   name: string;
   ok: boolean;

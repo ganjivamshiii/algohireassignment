@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { buildMerit, meritHash, rankCandidates } from './merit';
+import { buildMerit, meritHash, meritRowId, rankCandidates } from './merit';
 
 describe('merit', () => {
   it('breaks ties by fewer wrong answers, then earlier date of birth', () => {
@@ -32,5 +32,12 @@ describe('merit', () => {
       ),
       { numRuns: 300 },
     );
+  });
+
+  it('gives a merit row the same uuid every time it is rebuilt', () => {
+    const id = meritRowId('7d0c5b8e-2f1a-4c3d-9e8f-0a1b2c3d4e5f', 'PH000001');
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(meritRowId('7d0c5b8e-2f1a-4c3d-9e8f-0a1b2c3d4e5f', 'PH000001')).toBe(id);
+    expect(meritRowId('7d0c5b8e-2f1a-4c3d-9e8f-0a1b2c3d4e5f', 'PH000002')).not.toBe(id);
   });
 });

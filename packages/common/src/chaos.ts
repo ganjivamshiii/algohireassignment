@@ -1,17 +1,10 @@
 import { logger } from './logger';
 import { redis } from './redis';
 
-/**
- * Crash injection for resilience scenarios. Code places named `chaosPoint`s at
- * the most dangerous moments (e.g. between two writes); a scenario arms one via
- * `/_test/chaos` and the process hard-exits there, proving recovery on restart.
- */
+// Named crash points sit at the most dangerous moments (e.g. between two writes); an armed one hard-exits
+// the process so scenarios can prove recovery on restart.
 
-/**
- * Kills the process (exit 137, like an OOM/SIGKILL) if this point is armed.
- * The Redis counter is shared, so "kills = N" means the next N hits across all
- * replicas die. No-op when test controls are disabled.
- */
+// Exit 137 mimics an OOM kill. The counter lives in Redis, so "kills = N" means the next N hits across all replicas die.
 export async function chaosPoint(point: string): Promise<void> {
   if (process.env.ENABLE_TEST_CONTROLS === 'false') return;
   const left = await redis().decr(`chaos:${point}`);

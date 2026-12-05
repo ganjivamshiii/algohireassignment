@@ -51,7 +51,7 @@ Scenario 17 exercises this. Registration switches to `FeePaid` v2 at runtime (`P
 | `allocation.AdmitCardRevoked` | 1 | allocation | (audit history) | `applicantId, cardId, version, reason` | card history |
 | `results.ResultPublished` | 1 | results | notifications | `revisionId, revisionNo, reason, publishedAt, audienceKey, audienceCount, correction` | announce results, or tell only the affected candidates about a correction |
 
-Department notifications are not events on the internal bus. They're signed HTTPS webhooks (`x-signature: sha256=<hmac>`) delivered in per-department sequence order with retries, plus a pull feed (`GET /departments/:id/notifications?afterSeq=`) for catching up.
+Department notifications are not events on the internal bus. They're signed HTTPS webhooks (`x-ph-signature: sha256=<hmac>`, plus `x-ph-delivery-id` and `x-ph-seq`) delivered in per-department sequence order with retries, plus a pull feed (`GET /departments/:id/notifications?afterSeq=`) for catching up. The webhook body is `{ id, departmentId, seq, revisionId, revisionNo, reason, publishedAt, selections[{ applicationNo, rank, applicantId }], added, removed }`; its `id` is the delivery id (same as `x-ph-delivery-id`) and is what a department dedupes on.
 
 ## Work queues
 

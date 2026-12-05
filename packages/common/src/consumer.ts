@@ -5,24 +5,16 @@ import type { EventEnvelope } from './events';
 import { logger } from './logger';
 import { startWorker } from './queues';
 
-/**
- * Generic event consumer: binds a service's handler map to its event queue and
- * enforces inbox-based dedupe so handlers can be written as if delivery were
- * exactly-once.
- */
+// Inbox-based dedupe lets handlers be written as if delivery were exactly-once.
 
-/** A handler declares the payload version it understands; older events are upcast to it first. */
+// Older events are upcast to the version the handler declares before it sees them.
 export interface EventHandler {
   version: number;
   handle: (event: EventEnvelope<any>, tx: Tx) => Promise<void>;
 }
 
-/**
- * Starts a worker on `events.<service>`. For each job, the inbox insert and the
- * handler run in ONE transaction: if the handler throws, the inbox row rolls
- * back too and BullMQ retries; if it commits, any redelivery hits the unique
- * eventId and is skipped. Unknown event types are acknowledged and ignored.
- */
+// Inbox insert and handler share ONE transaction: a throw rolls both back and BullMQ retries; a commit makes any
+// redelivery hit the unique eventId and skip. Unknown event types are acked and ignored.
 export function startEventConsumer(opts: {
   service: string;
   schema: string;
@@ -39,7 +31,7 @@ export function startEventConsumer(opts: {
       const event = upcast(raw, handler.version);
       return opts.db.transaction(async (tx) => {
         const res = await tx.execute(
-          sql`insert into ${sql.raw(`"${opts.schema}".inbox`)} (event_id, type) values (${event.eventId}, ${event.type}) on conflict do nothing returning event_id`,
+          sql`insert into ${sql.raw(`"${opts.schema}".inbox`)} (id, type) values (${event.eventId}, ${event.type}) on conflict do nothing returning id`,
         );
         // No row returned => another delivery of this eventId already committed.
         if (res.rows.length === 0) {

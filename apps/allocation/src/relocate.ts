@@ -5,24 +5,8 @@ import { enqueueUrgentCard, reissueCard } from './cards';
 import { db } from './db';
 import { latestSnapshot } from './runs';
 
-/**
- * Centre cancellation (scenario 3).
- *
- * When a centre becomes unusable after seats and admit cards were issued, everyone seated
- * there is moved, their old card is revoked, a new card is generated with urgent priority,
- * and the reissue event makes notifications send exactly one message per candidate.
- *
- * Design choices:
- * - The whole move (cancel centre, retire old seats, take new seats, revoke cards, queue new
- *   cards, record the run) is ONE transaction: a crash leaves either nothing or everything.
- * - Idempotent per centre: cancelling an already-cancelled centre returns the original run,
- *   so a retried request or a double click cannot relocate anyone twice.
- * - Same policy as the main allocation, applied to the small affected group: accessibility
- *   candidates first and only to ground-floor seats; then earliest applicant first.
- * - The candidate keeps their shift (their exam time) wherever possible; distance is the
- *   lesser evil. Search order: same district → the candidate's own preferences → any district
- *   with the most free seats. Anyone still unplaced is recorded in `unallocated` and alerted.
- */
+// The whole move (cancel, retire/take seats, revoke/queue cards, record run) is ONE transaction.
+// Idempotent per centre: a retry returns the original run. Prefers same shift, then district, then roomiest.
 
 export interface RelocCandidate {
   applicantId: string;
@@ -34,7 +18,7 @@ export interface RelocCandidate {
 }
 
 export interface FreeSeat {
-  id: number;
+  id: string;
   centreId: string;
   centreCode: string;
   district: number;
@@ -49,13 +33,13 @@ export interface Move {
   preferenceRank: number;
 }
 
-/** Pure and deterministic: same inputs → same moves, so the plan can be unit-tested and re-derived. */
+// Pure and deterministic so the plan can be unit-tested and re-derived.
 export function planRelocation(candidates: RelocCandidate[], freeSeats: FreeSeat[]) {
   const order = [...candidates].sort(
     (a, b) => Number(b.needsGround) - Number(a.needsGround) || a.appliedAt - b.appliedAt || a.applicantId.localeCompare(b.applicantId),
   );
   const seats = [...freeSeats].sort((a, b) => a.centreCode.localeCompare(b.centreCode) || a.seatNo - b.seatNo || a.shift - b.shift);
-  const taken = new Set<number>();
+  const taken = new Set<string>();
   const freeIn = (district: number, shift: number) => seats.filter((s) => !taken.has(s.id) && s.district === district && s.shift === shift).length;
 
   const pick = (c: RelocCandidate, district: number) => {
@@ -98,7 +82,7 @@ export async function cancelCentre(code: string, reason: string, by: string) {
     if (centre.status === 'CANCELLED') {
       const [prev] = (await tx.execute(sql`
         select id, assigned, unallocated from allocation.allocation_runs where kind = 'RELOCATE' and detail->>'centreCode' = ${code}`)).rows as any[];
-      return { runId: prev?.id as string, alreadyCancelled: true, moved: prev?.assigned ?? 0, unplaced: prev?.unallocated ?? 0, cardIds: [] as string[] };
+      return { runId: prev?.id as string, centreId: centre.id as string, alreadyCancelled: true, moved: prev?.assigned ?? 0, unplaced: prev?.unallocated ?? 0, cardIds: [] as string[] };
     }
     const now = await clock.now();
     await tx.execute(sql`update allocation.centres set status = 'CANCELLED', cancelled_at = ${now} where id = ${centre.id}`);
@@ -106,7 +90,7 @@ export async function cancelCentre(code: string, reason: string, by: string) {
     const affected = (await tx.execute(sql`
       select sa.id as assignment_id, sa.applicant_id, sa.shift_id, k.district_prefs, (k.pwd or k.needs_scribe) as needs_ground,
              extract(epoch from k.applied_at) * 1000 as applied
-      from allocation.seat_assignments sa join allocation.candidates k on k.applicant_id = sa.applicant_id
+      from allocation.seat_assignments sa join allocation.candidates k on k.id = sa.applicant_id
       where sa.centre_id = ${centre.id} and sa.status = 'ACTIVE'
       for update of sa`)).rows as any[];
 
@@ -128,7 +112,7 @@ export async function cancelCentre(code: string, reason: string, by: string) {
         needsGround: a.needs_ground,
         appliedAt: Number(a.applied),
       })),
-      free.map((s) => ({ id: Number(s.id), centreId: s.centre_id, centreCode: s.code, district: s.district_id, shift: s.shift_id, seatNo: s.seat_no, ground: s.ground_floor })),
+      free.map((s) => ({ id: s.id, centreId: s.centre_id, centreCode: s.code, district: s.district_id, shift: s.shift_id, seatNo: s.seat_no, ground: s.ground_floor })),
     );
 
     const runId = randomUUID();
@@ -145,7 +129,7 @@ export async function cancelCentre(code: string, reason: string, by: string) {
       await tx.execute(sql`
         insert into allocation.seat_assignments (id, applicant_id, seat_id, centre_id, shift_id, run_id, preference_rank, status, created_at)
         select gen_random_uuid(), a, s, c, sh, ${runId}, r, 'ACTIVE', ${now}
-        from unnest(${sql.param(m.map((x) => x.applicantId))}::uuid[], ${sql.param(m.map((x) => x.seat.id))}::bigint[],
+        from unnest(${sql.param(m.map((x) => x.applicantId))}::uuid[], ${sql.param(m.map((x) => x.seat.id))}::uuid[],
                     ${sql.param(m.map((x) => x.seat.centreId))}::uuid[], ${sql.param(m.map((x) => x.seat.shift))}::smallint[],
                     ${sql.param(m.map((x) => x.preferenceRank))}::smallint[]) as t(a, s, c, sh, r)`);
     }
@@ -164,7 +148,7 @@ export async function cancelCentre(code: string, reason: string, by: string) {
         update allocation.admit_cards set status = 'REVOKED', revoked_at = ${now}, revoke_reason = ${`centre ${code} cancelled; no seat available`}
         where applicant_id = ${u.applicantId} and status <> 'REVOKED'`);
     }
-    return { runId, alreadyCancelled: false, moved: plan.moves.length, unplaced: plan.unplaced.length, cardIds };
+    return { runId, centreId: centre.id as string, alreadyCancelled: false, moved: plan.moves.length, unplaced: plan.unplaced.length, cardIds };
   });
 
   // Enqueue only after commit so a worker can never pick up a card row that might still roll back.
@@ -172,5 +156,6 @@ export async function cancelCentre(code: string, reason: string, by: string) {
   if (result.unplaced > 0) await raiseAlert('allocation.relocation_unplaced', `${result.unplaced} candidates from ${code} could not be relocated`, { runId: result.runId });
   logger.info({ centre: code, moved: result.moved, unplaced: result.unplaced }, 'centre cancelled and candidates relocated');
   const { cardIds, ...summary } = result;
-  return { ...summary, cardsQueued: cardIds.length };
+  const { runId, ...rest } = summary;
+  return { id: runId, ...rest, cardsQueued: cardIds.length };
 }

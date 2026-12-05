@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { planRelocation, type FreeSeat, type RelocCandidate } from './relocate';
 
-const seat = (id: number, district: number, shift: number, ground: boolean): FreeSeat => ({ id, centreId: `c${district}`, centreCode: `D${district}C`, district, shift, seatNo: id, ground });
+const seat = (n: number, district: number, shift: number, ground: boolean): FreeSeat => ({ id: `s${n}`, centreId: `c${district}`, centreCode: `D${district}C`, district, shift, seatNo: n, ground });
 const cand = (id: string, o: Partial<RelocCandidate> = {}): RelocCandidate => ({ applicantId: id, shift: 1, district: 1, prefs: [1], needsGround: false, appliedAt: 0, ...o });
 
 describe('planRelocation', () => {
@@ -12,7 +12,7 @@ describe('planRelocation', () => {
       [seat(1, 1, 1, true), seat(2, 1, 1, false), seat(3, 2, 1, false), seat(4, 1, 2, false)],
     );
     const by = Object.fromEntries(moves.map((m) => [m.applicantId, m.seat.id]));
-    expect(by).toEqual({ b: 1, a: 2 });
+    expect(by).toEqual({ b: 's1', a: 's2' });
   });
 
   it('never double-books a seat, never puts an accessibility candidate upstairs, and is deterministic', () => {

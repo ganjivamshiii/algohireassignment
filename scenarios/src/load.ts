@@ -1,11 +1,5 @@
-/**
- * CLI load test (`runner load [seconds] [concurrency]`): the numbers quoted in the docs.
- *
- * Closed-loop: `concurrency` virtual users each send the next request as soon as the previous
- * one answers, against a pool of real candidates, so the measured throughput is what the
- * service sustains rather than what we chose to offer. The same flows exist as a Postman
- * folder for the Performance runner.
- */
+// Closed-loop load test: each virtual user sends its next request when the last answers, so throughput is what the
+// service sustains, not what we offered.
 import { call, urls } from './client';
 
 interface Result {

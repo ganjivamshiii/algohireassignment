@@ -9,6 +9,7 @@ import {
   emit,
   EVENT_TYPES,
   getQueue,
+  hashUuid,
   HttpError,
   listen,
   requireRole,
@@ -19,18 +20,15 @@ import {
 } from '@ph/common';
 import { db, SCHEMA } from './db';
 import { verifySignature } from './gateway';
+import { photoKeyFor } from './photo';
 import { applySignal, auditPayments, startPayment } from './payments';
 import { applicants, outbox, payments, refunds, snapshots } from './schema';
 import { config } from './db';
 
-/**
- * Registration HTTP API: login (candidate by applicationNo+dob, staff from the
- * demo list), applicant sign-up and photo upload, fee/objection payments and the
- * signed gateway webhook, refunds, and closing registration. This process also
- * runs the outbox relay for the registration schema.
- */
+// Also runs the outbox relay for the registration schema.
 const app = createApp({ replay: { db, schema: SCHEMA } });
 
+// A session is not a resource and has no id of its own: it points at who logged in (applicantId or staffId).
 app.post('/auth/login', async (req, res) => {
   const { username, password, applicationNo, dob } = req.body ?? {};
   if (applicationNo && dob) {
@@ -40,8 +38,8 @@ app.post('/auth/login', async (req, res) => {
   }
   const staff = DEMO_STAFF.find((u) => u.username === username && u.password === password);
   if (!staff) throw new HttpError(401, 'invalid credentials');
-  const { password: _pw, ...claims } = staff;
-  res.json({ token: signToken({ sub: staff.username, ...claims }), role: staff.role });
+  const { password: _pw, id, ...claims } = staff;
+  res.json({ token: signToken({ sub: staff.username, ...claims }), role: staff.role, staffId: id });
 });
 
 const NewApplicant = z.object({
@@ -98,22 +96,30 @@ app.get('/applicants/:id', async (req, res) => {
   res.json(a);
 });
 
-/**
- * Replaces the applicant's photo. Each upload gets a new versioned key (never
- * overwritten), so an already-rendered admit card keeps pointing at the image it
- * was built from. The row lock serialises concurrent uploads; the outbox event
- * tells allocation to re-issue admit cards with the new photo.
- */
+const PHOTO_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' };
+const PHOTO_MAGIC: Record<string, Buffer> = { 'image/png': Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'image/jpeg': Buffer.from([0xff, 0xd8, 0xff]) };
+const PHOTO_MAX_BYTES = 2 * 1024 * 1024;
+
+// Old photo files are never overwritten, so an already-rendered admit card keeps its image.
+// The row lock serialises uploads; the outbox event makes allocation re-issue cards.
 app.post('/applicants/:id/photo', async (req, res) => {
   if (!canSeeApplicant(req.principal, req.params.id, ['admin'])) throw new HttpError(403, 'forbidden');
   const { imageBase64, contentType = 'image/png' } = req.body ?? {};
   if (typeof imageBase64 !== 'string' || imageBase64.length < 10) throw new HttpError(400, 'imageBase64 required');
+  const ext = PHOTO_EXT[contentType];
+  if (!ext) throw new HttpError(400, 'contentType must be image/png or image/jpeg');
+  const bytes = Buffer.from(imageBase64, 'base64');
+  if (bytes.length > PHOTO_MAX_BYTES) throw new HttpError(400, `photo is ${(bytes.length / 1048576).toFixed(1)} MB; the limit is 2 MB`);
+  // The declared type must match the file's own header, so a renamed document can't pass as a photo.
+  if (!bytes.subarray(0, PHOTO_MAGIC[contentType]!.length).equals(PHOTO_MAGIC[contentType]!)) throw new HttpError(400, `file is not a valid ${contentType}`);
   const result = await db.transaction(async (tx) => {
     const [a] = await tx.select().from(applicants).where(eq(applicants.id, req.params.id)).for('update');
     if (!a) throw new HttpError(404, 'not found');
+    const photoKey = photoKeyFor(a.id, bytes, ext);
+    // Same image sent again (a client retry): nothing changes, so no new version and no card reissue.
+    if (photoKey === a.photoKey) return { id: a.id, photoKey, photoVersion: a.photoVersion };
     const photoVersion = a.photoVersion + 1;
-    const photoKey = `photos/${a.id}/v${photoVersion}`;
-    await storage.put(photoKey, Buffer.from(imageBase64, 'base64'), contentType);
+    await storage.put(photoKey, bytes, contentType);
     await tx.update(applicants).set({ photoKey, photoVersion }).where(eq(applicants.id, a.id));
     await emit<ApplicantPhotoUpdatedV1>(tx, outbox, {
       type: EVENT_TYPES.ApplicantPhotoUpdated,
@@ -121,12 +127,12 @@ app.post('/applicants/:id/photo', async (req, res) => {
       aggregateId: a.id,
       payload: { applicantId: a.id, photoKey, photoVersion },
     });
-    return { photoKey, photoVersion };
+    return { id: a.id, photoKey, photoVersion };
   });
   res.json(result);
 });
 
-/** Starts (or resumes) the exam-fee payment, or an objection-fee payment when objectionId is given. 201 = new, 200 = resumed. */
+// 201 = new payment, 200 = resumed existing one.
 app.post('/applicants/:id/payments', async (req, res) => {
   if (!canSeeApplicant(req.principal, req.params.id)) throw new HttpError(403, 'forbidden');
   const objectionId = req.body?.objectionId;
@@ -134,7 +140,8 @@ app.post('/applicants/:id/payments', async (req, res) => {
     ? await startPayment(req.params.id, `OBJECTION:${objectionId}`, config.objectionFee)
     : await startPayment(req.params.id, 'EXAM_FEE', config.examFee);
   res.status(out.created ? 201 : 200).json({
-    paymentId: out.payment.id,
+    id: out.payment.id,
+    applicantId: out.payment.applicantId,
     status: out.payment.status,
     amount: out.payment.amount,
     payUrl: out.payUrl,
@@ -150,17 +157,14 @@ app.get('/payments/:id', async (req, res) => {
   res.json({ ...p, refund: r ?? null });
 });
 
-/**
- * Gateway webhook. Unauthenticated by JWT; trust comes from the HMAC over the raw
- * body. The gateway may deliver late, out of order or more than once: applySignal
- * absorbs all of that, so we always 200 once the signature checks out.
- */
+// Trust comes from the HMAC over the raw body; late/duplicate/out-of-order delivery is absorbed by
+// applySignal, so we always 200 once the signature is valid.
 app.post('/payments/callback', async (req, res) => {
   if (!verifySignature((req as any).rawBody ?? '', req.header('x-signature'))) throw new HttpError(401, 'bad signature');
   const { orderId, status, txnId } = req.body ?? {};
   const outcome = status === 'SUCCESS' ? 'SUCCESS' : status === 'FAILED' ? 'FAILED' : 'PENDING';
-  const r = await applySignal({ paymentId: orderId, outcome, source: 'callback', txnId, raw: req.body });
-  res.json({ ok: true, ...r });
+  const { paymentId, ...r } = await applySignal({ paymentId: orderId, outcome, source: 'callback', txnId, raw: req.body });
+  res.json({ ok: true, id: paymentId, ...r });
 });
 
 app.post('/internal/refunds', requireRole('system', 'finance'), async (req, res) => {
@@ -170,10 +174,10 @@ app.post('/internal/refunds', requireRole('system', 'finance'), async (req, res)
   if (!p || p.status !== 'SUCCESS') throw new HttpError(409, 'only a successful payment can be refunded');
   const refundId = await db.transaction((tx) => requestRefund(tx, paymentId, p.amount, String(reason ?? 'refund')));
   await enqueueRefund(refundId);
-  res.json({ refundId });
+  res.json({ id: refundId, paymentId: p.id, applicantId: p.applicantId });
 });
 
-/** Async close: fixed jobId means repeated clicks enqueue a single snapshot job. */
+// Fixed jobId: repeated clicks enqueue a single snapshot job.
 app.post('/admin/registration/close', requireRole('admin'), async (_req, res) => {
   const job = await getQueue('registration.snapshot').add('snapshot', {}, { jobId: 'registration-snapshot' });
   res.status(202).json({ jobId: job.id });

@@ -1,29 +1,20 @@
 import { sql } from 'drizzle-orm';
-import { text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { text, timestamp, uuid, type PgColumnBuilderBase } from 'drizzle-orm/pg-core';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { currentActor } from './trace';
 
-/**
- * Base entity: the audit columns every table in every service carries.
- *
- * Spread it into a table definition (`{ ...columns, ...baseEntity() }`) the way a JPA entity
- * extends an @MappedSuperclass. Values are filled in at two layers:
- *
- * 1. Drizzle hooks ($defaultFn / $onUpdateFn), the equivalent of @PrePersist / @PreUpdate,
- *    stamp the actor from the request context on every ORM insert and update.
- * 2. A Postgres trigger (installAuditTriggers) covers hand-written SQL. Several hot paths use
- *    raw SQL for bulk work, and an audit trail with gaps is worse than none.
- *
- * Domain code may still set created_at / last_modified_at explicitly (for example to the
- * platform clock, which tests move forward); an explicit value always wins over both layers.
- */
-export const baseEntity = () => ({
+// Audit columns on every table, filled by two layers: Drizzle hooks for ORM writes and a Postgres trigger for raw SQL
+// (hot paths use it, and an audit trail with gaps is worse than none). An explicit value always wins over both.
+const auditTimes = () => ({
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  createdBy: text('created_by').notNull().default('system').$defaultFn(currentActor),
   lastModifiedAt: timestamp('last_modified_at', { withTimezone: true })
     .notNull()
     .defaultNow()
     .$onUpdateFn(() => new Date()),
+});
+
+const auditActors = () => ({
+  createdBy: text('created_by').notNull().default('system').$defaultFn(currentActor),
   lastModifiedBy: text('last_modified_by')
     .notNull()
     .default('system')
@@ -31,35 +22,28 @@ export const baseEntity = () => ({
     .$onUpdateFn(currentActor),
 });
 
-/**
- * Full entity: a surrogate `id uuid` primary key plus the audit columns.
- *
- * Every row in the platform can be addressed by a UUID that never changes and leaks nothing
- * (unlike application numbers or sequence values). Natural keys such as application_no stay
- * as UNIQUE constraints, so idempotent upserts (ON CONFLICT on the natural key) keep working.
- */
-export const entity = () => ({
+// Surrogate uuid id never changes and leaks nothing; natural keys stay UNIQUE so ON CONFLICT upserts keep working.
+export const entity = <T extends Record<string, PgColumnBuilderBase>>(columns: T) => ({
   id: uuid('id').primaryKey().defaultRandom(),
-  ...baseEntity(),
+  ...auditTimes(),
+  ...columns,
+  ...auditActors(),
 });
 
-/**
- * Public UUID for tables whose primary key is itself a business identifier that other systems
- * depend on (shift 1/2/3, department codes signed into webhooks, the outbox sequence that
- * fixes publish order). They keep that key and also get an opaque, stable uid.
- */
-export const publicUid = () => ({
-  uid: uuid('uid').notNull().unique().defaultRandom(),
-});
+// For tables whose `id` is supplied rather than generated: a fixed business key (shift 1/2/3, DEPT01) or a copy
+// of an entity owned elsewhere (candidate copies, outbox/inbox rows keyed by the event uuid), so one thing has one id.
+export const keyedEntity = <T extends { id: PgColumnBuilderBase }>(columns: T) => {
+  const { id, ...rest } = columns;
+  return {
+    id: id as T['id'],
+    ...auditTimes(),
+    ...(rest as Omit<T, 'id'>),
+    ...auditActors(),
+  };
+};
 
-/**
- * Installs the audit trigger on every table of a schema that has the base-entity columns.
- * Runs after migrations on each start, so a table added later is covered without anyone
- * remembering to write trigger DDL for it.
- *
- * The trigger only touches last_modified_* when the UPDATE left them unchanged, so an
- * explicit value from the application is never overwritten.
- */
+// Runs after every migration so a table added later is covered without anyone writing trigger DDL; it only stamps
+// last_modified_* when the UPDATE left them unchanged, so explicit application values survive.
 export async function installAuditTriggers(db: NodePgDatabase<any>, schema: string): Promise<void> {
   await db.execute(
     sql.raw(`

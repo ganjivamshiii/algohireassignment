@@ -4,7 +4,7 @@ export const SCHEMA = 'allocation';
 export const { pool, db } = createDb({ max: Number(process.env.DB_POOL ?? 10) });
 
 export const CARD_QUEUE = 'admitcards';
-/** Urgent reissues get their own queue and worker slots so they never wait behind a bulk chunk in progress. */
+// Separate queue and worker slots so urgent reissues never wait behind an in-progress bulk chunk.
 export const URGENT_CARD_QUEUE = 'admitcards.urgent';
 export const ALLOCATION_QUEUE = 'allocation.runs';
 export const CARD_CHUNK = 500;

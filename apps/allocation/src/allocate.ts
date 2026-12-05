@@ -1,15 +1,7 @@
 import { createHash } from 'node:crypto';
 
-/**
- * Pure, deterministic seat allocation. No I/O: given the same candidates and
- * seats it always yields the same assignment, which is what lets a VERIFY run
- * recompute and compare against a committed run by hash.
- *
- * Policy: candidates needing ground-floor access are seated first; within each
- * group first-come-first-served by appliedAt (id as tie-break). Each candidate
- * tries their district preferences in order, then falls back to the district
- * with the most free capacity, else is reported unallocated.
- */
+// Pure and deterministic (no I/O) so a VERIFY run can recompute and compare against a committed run by hash.
+// Policy: ground-floor-needing first, then FCFS by appliedAt; prefs in order, else the roomiest district.
 
 export interface AllocCandidate {
   id: string;
@@ -19,7 +11,7 @@ export interface AllocCandidate {
 }
 
 export interface AllocSeat {
-  id: number;
+  id: string;
   centreId: string;
   centreCode: string;
   district: number;
@@ -47,7 +39,7 @@ const byOrder = (a: AllocCandidate, b: AllocCandidate) =>
 const seatOrder = (a: AllocSeat, b: AllocSeat) =>
   (a.centreCode < b.centreCode ? -1 : a.centreCode > b.centreCode ? 1 : 0) || a.seatNo - b.seatNo || a.shift - b.shift;
 
-/** Cursor over a pre-sorted seat list; O(1) take. */
+// Cursor over a pre-sorted seat list so each take is O(1).
 class Pool {
   private i = 0;
   constructor(private seats: AllocSeat[]) {}
@@ -59,12 +51,8 @@ class Pool {
   }
 }
 
-/**
- * Seats each candidate at most once and each seat at most once. Ground-floor
- * seats are kept in their own pool so access-needing candidates can't be pushed
- * upstairs; everyone else prefers upper floors and only spills onto ground seats
- * once a district's upper floors are full.
- */
+// Ground seats get their own pool so access-needing candidates are never pushed upstairs;
+// others spill onto ground only once a district's upper floors are full.
 export function allocate(candidates: AllocCandidate[], seats: AllocSeat[]): AllocResult {
   const sorted = [...seats].sort(seatOrder);
   const ground = new Map<number, Pool>();
@@ -114,7 +102,7 @@ export function allocate(candidates: AllocCandidate[], seats: AllocSeat[]): Allo
   return { assignments, unallocated };
 }
 
-/** Order-independent fingerprint of an allocation; equal hashes == identical seating. */
+// Order-independent, so equal hashes mean identical seating.
 export function resultHash(assignments: { applicantId: string; centreCode: string; shift: number; seatNo: number }[]): string {
   const lines = assignments.map((a) => `${a.applicantId}:${a.centreCode}:${a.shift}:${a.seatNo}`).sort();
   return createHash('sha256').update(lines.join('\n')).digest('hex');

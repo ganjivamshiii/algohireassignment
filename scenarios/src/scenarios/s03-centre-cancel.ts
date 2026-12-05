@@ -1,8 +1,4 @@
-/**
- * Scenario 3: a centre is cancelled after admit cards were issued.
- * Everyone seated there is moved (accessibility respected, shift kept), old cards stop
- * verifying, new cards are generated urgently, and each person gets exactly one message.
- */
+// Scenario 3: cancelling a centre after cards issued moves everyone, voids old cards and sends exactly one message each.
 import { call, sleep, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
 import { ensureCommitted } from './s02-allocation';
@@ -12,7 +8,7 @@ type Ctx = { seed: number; admin: string };
 async function ensureCards(r: Report, admin: string) {
   const run = (await call('POST', `${urls.allocation}/admin/admit-cards/runs`, { token: admin })).body;
   await waitFor('admit cards generated', async () => {
-    const s = (await call('GET', `${urls.allocation}/admin/admit-cards/runs/${run.runId}`, { token: admin })).body;
+    const s = (await call('GET', `${urls.allocation}/admin/admit-cards/runs/${run.id}`, { token: admin })).body;
     return s.status === 'DONE' ? s : undefined;
   }, 600_000, 2000);
   if (run.total) r.step(`${run.total} admit cards generated first`);
@@ -25,7 +21,7 @@ async function rosterOf(admin: string, centre: string) {
     const page = (await call('GET', `${urls.allocation}/admin/roster?limit=5000&centre=${centre}&after=${after}`, { token: admin })).body as any[];
     all.push(...page);
     if (page.length < 5000) return all;
-    after = page[page.length - 1].application_no;
+    after = page[page.length - 1].applicationNo;
   }
 }
 
@@ -43,21 +39,21 @@ export async function scenario03(r: Report, ctx: Ctx) {
   const sample = before.slice(0, 40);
   const oldTokens = new Map<string, string>();
   for (const p of sample) {
-    const c = (await call('GET', `${urls.allocation}/applicants/${p.applicant_id}/admit-card`, { token: ctx.admin })).body;
-    oldTokens.set(p.applicant_id, c.verifyToken);
+    const c = (await call('GET', `${urls.allocation}/applicants/${p.applicantId}/admit-card`, { token: ctx.admin })).body;
+    oldTokens.set(p.applicantId, c.verifyToken);
   }
 
   const res = await call('POST', `${urls.allocation}/admin/centres/${code}/cancel`, { token: ctx.admin, body: { reason: 'building declared unsafe' } });
   r.step(`relocation: ${res.body.moved} moved, ${res.body.unplaced} could not be placed, ${res.body.cardsQueued} new cards queued`);
   expectEq(r, 'everyone at the centre was moved or reported', res.body.moved + res.body.unplaced, before.length);
   const again = await call('POST', `${urls.allocation}/admin/centres/${code}/cancel`, { token: ctx.admin, body: { reason: 'building declared unsafe' } });
-  r.check('cancelling twice changes nothing', again.body.alreadyCancelled === true && again.body.runId === res.body.runId, again.body);
+  r.check('cancelling twice changes nothing', again.body.alreadyCancelled === true && again.body.id === res.body.id, again.body);
 
   const left = await rosterOf(ctx.admin, code);
   expectEq(r, 'nobody is still seated at the cancelled centre', left.length, 0);
 
   const cards = await waitFor('new cards ready for everyone moved', async () => {
-    const out = await Promise.all(before.map((p) => call('GET', `${urls.allocation}/applicants/${p.applicant_id}/admit-card`, { token: ctx.admin }).then((x) => x.body)));
+    const out = await Promise.all(before.map((p) => call('GET', `${urls.allocation}/applicants/${p.applicantId}/admit-card`, { token: ctx.admin }).then((x) => x.body)));
     return out.every((c) => c.state === 'READY' || c.state === 'REVOKED') ? out : undefined;
   }, 300_000, 3000);
   const ready = cards.filter((c) => c.state === 'READY');
@@ -67,9 +63,9 @@ export async function scenario03(r: Report, ctx: Ctx) {
   let oldValid = 0;
   let newValid = 0;
   for (const p of sample) {
-    const old = (await call('GET', `${urls.allocation}/verify/admit-card/${oldTokens.get(p.applicant_id)}`)).body;
+    const old = (await call('GET', `${urls.allocation}/verify/admit-card/${oldTokens.get(p.applicantId)}`)).body;
     if (old.valid) oldValid++;
-    const cur = (await call('GET', `${urls.allocation}/applicants/${p.applicant_id}/admit-card`, { token: ctx.admin })).body;
+    const cur = (await call('GET', `${urls.allocation}/applicants/${p.applicantId}/admit-card`, { token: ctx.admin })).body;
     if (cur.verifyToken) {
       const v = (await call('GET', `${urls.allocation}/verify/admit-card/${cur.verifyToken}`)).body;
       if (v.valid && v.centre !== code) newValid++;
@@ -86,7 +82,7 @@ export async function scenario03(r: Report, ctx: Ctx) {
   await sleep(2000);
   let multi = 0;
   for (const p of sample) {
-    const n = ((await call('GET', `${urls.notifications}/admin/notifications/candidate/${p.application_no}`, { token: ctx.admin })).body as any[]).filter((x) => x.kind === 'ADMIT_CARD' && x.channel === 'SMS');
+    const n = ((await call('GET', `${urls.notifications}/admin/notifications/candidate/${p.applicationNo}`, { token: ctx.admin })).body as any[]).filter((x) => x.kind === 'ADMIT_CARD' && x.channel === 'SMS');
     if (n.length !== 1) multi++;
   }
   expectEq(r, 'each sampled candidate got exactly one reissue SMS', multi, 0);

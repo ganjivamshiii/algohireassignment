@@ -3,11 +3,7 @@ import { handlers } from './consumers';
 import { db, NORMALISE_QUEUE, SCHEMA, SCORING_QUEUE } from './db';
 import { processRescoreChunk, runNormalisation, scoreOne, sweepScoring } from './scoring';
 
-/**
- * Scoring worker: inbound events, per-sheet scoring and rescore chunks on one
- * queue (by job name), the single-concurrency normalisation queue, and the 15s
- * repair sweep.
- */
+// One queue routes by job name; normalisation gets its own single-concurrency queue so versions never race.
 startEventConsumer({ service: 'scoring', schema: SCHEMA, db, handlers, concurrency: 8 });
 
 startWorker<{ sheetId?: string; runId?: string; chunkNo?: number }>(

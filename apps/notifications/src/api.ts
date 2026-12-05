@@ -3,10 +3,7 @@ import { createApp, HttpError, listen, requireRole, startOutboxRelay } from '@ph
 import { db, SCHEMA, VENDOR_TOKENS, type Channel } from './db';
 import { receipt } from './notify';
 
-/**
- * Notifications HTTP API: vendor delivery-receipt webhooks (shared-token auth per
- * vendor), admin reach/summary views, and invariant audits. Hosts the outbox relay.
- */
+// Also hosts the outbox relay; vendor receipts authenticate with a per-vendor shared token.
 const app = createApp({ replay: { db, schema: SCHEMA } });
 
 app.post('/notifications/dlr/:vendor', async (req, res) => {
@@ -14,7 +11,8 @@ app.post('/notifications/dlr/:vendor', async (req, res) => {
   if (!VENDOR_TOKENS[vendor] || req.header('x-vendor-token') !== VENDOR_TOKENS[vendor]) throw new HttpError(401, 'bad vendor token');
   const { clientRef, status } = req.body ?? {};
   await receipt(vendor.toUpperCase() as Channel, String(clientRef), String(status));
-  res.json({ ok: true });
+  // clientRef is our notification id; the vendor never gets the applicant uuid.
+  res.json({ ok: true, id: String(clientRef) });
 });
 
 app.get('/admin/notifications/summary', requireRole('admin'), async (_req, res) => {
@@ -23,14 +21,14 @@ app.get('/admin/notifications/summary', requireRole('admin'), async (_req, res) 
   res.json(r.rows);
 });
 
-/** Reach of one message (kind+ref): how many candidates got it on any channel, and how many needed the fallback. */
+// Reach counts candidates delivered on any channel and how many needed the fallback.
 app.get('/admin/notifications/reach', requireRole('admin'), async (req, res) => {
   const kind = String(req.query.kind ?? 'RESULT');
   const ref = String(req.query.ref ?? '1');
   const r = await db.execute(sql`
     select count(distinct application_no)::int as audience,
            count(distinct application_no) filter (where status = 'DELIVERED')::int as reached,
-           count(distinct application_no) filter (where channel = 'WHATSAPP')::int as via_fallback
+           count(distinct application_no) filter (where channel = 'WHATSAPP')::int as "viaFallback"
     from notifications.notifications where kind = ${kind} and ref = ${ref}`);
   const reachedBy = await db.execute(sql`
     select count(*)::int as n from (
@@ -40,17 +38,22 @@ app.get('/admin/notifications/reach', requireRole('admin'), async (req, res) => 
 });
 
 app.get('/admin/notifications/candidate/:no', requireRole('admin'), async (req, res) => {
-  const r = await db.execute(sql`select kind, ref, channel, status, sent_at, delivered_at from notifications.notifications where application_no = ${String(req.params.no)} order by created_at`);
+  // contacts.id is the applicant uuid, filled from the RegistrationClosed snapshot; every notification requires a contact.
+  const r = await db.execute(sql`
+    select n.id, c.id as "applicantId", n.kind, n.ref, n.channel, n.status,
+           n.sent_at as "sentAt", n.delivered_at as "deliveredAt"
+    from notifications.notifications n left join notifications.contacts c on c.application_no = n.application_no
+    where n.application_no = ${String(req.params.no)} order by n.created_at`);
   res.json(r.rows);
 });
 
-/** At most one message per candidate per channel; no candidate left with every channel exhausted and none delivered. */
+// At most one message per candidate per channel; none left with all channels exhausted and undelivered.
 app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
   const check = (rows: any[]) => ({ ok: rows.length === 0, count: rows.length, violations: rows.slice(0, 20) });
   const dup = (await db.execute(sql`
-    select application_no, kind, ref, channel from notifications.notifications group by 1, 2, 3, 4 having count(*) > 1`)).rows;
+    select application_no as "applicationNo", kind, ref, channel from notifications.notifications group by 1, 2, 3, 4 having count(*) > 1`)).rows;
   const unreachable = (await db.execute(sql`
-    select application_no, kind, ref from notifications.notifications group by 1, 2, 3
+    select application_no as "applicationNo", kind, ref from notifications.notifications group by 1, 2, 3
     having not bool_or(status = 'DELIVERED') and bool_or(channel = 'WHATSAPP')
        and not bool_or(status in ('QUEUED', 'ENQUEUED', 'SENT'))
     limit 50`)).rows;

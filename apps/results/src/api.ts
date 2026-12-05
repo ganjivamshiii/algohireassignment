@@ -5,11 +5,7 @@ import { meritHash } from './merit';
 import { lookup, rebuildMerit, scheduleRevision } from './publish';
 import { revisions } from './schema';
 
-/**
- * Results HTTP API: the high-traffic candidate result lookup, revision
- * scheduling/inspection, merit rebuild, department pull endpoints (a fallback to
- * webhooks), delivery ops, and invariant audits. Also hosts the results outbox relay.
- */
+// Also hosts the results outbox relay.
 const app = createApp({ replay: { db, schema: SCHEMA } });
 
 app.get('/results/:applicationNo', async (req, res) => {
@@ -28,8 +24,9 @@ app.get('/results/:applicationNo', async (req, res) => {
   res.set('cache-control', 'private, max-age=30');
   res.json({
     status: 'PUBLISHED',
+    applicantId: current.payload.applicantId,
     current: current.payload,
-    revisions: r.visible.map((v: any) => ({ revisionNo: v.revisionNo, publishedAt: v.visibleFrom, reason: v.payload.reason, raw: v.payload.raw, normalised: v.payload.normalised, rank: v.payload.rank, selectedFor: v.payload.selectedFor })),
+    revisions: r.visible.map((v: any) => ({ revisionId: v.payload.revisionId, revisionNo: v.revisionNo, publishedAt: v.visibleFrom, reason: v.payload.reason, raw: v.payload.raw, normalised: v.payload.normalised, rank: v.payload.rank, selectedFor: v.payload.selectedFor })),
   });
 });
 
@@ -47,8 +44,14 @@ app.get('/admin/results/revisions/:no/merit', requireRole('admin'), async (req, 
   const [rev] = await db.select().from(revisions).where(eq(revisions.revisionNo, Number(req.params.no)));
   if (!rev) throw new HttpError(404, 'no such revision');
   const limit = Math.min(Number(req.query.limit ?? 100), 100_000);
-  const r = await pool.query('select application_no, rank, raw::float8, normalised::float8, wrong, department_id from results.merit where revision_id = $1 order by rank limit $2', [rev.id, limit]);
-  res.json({ revisionNo: rev.revisionNo, meritHash: rev.meritHash, rows: r.rows });
+  const r = await pool.query(
+    `select m.id, m.application_no as "applicationNo", c.id as "applicantId", m.rank, m.raw::float8 as raw, m.normalised::float8 as normalised,
+       m.wrong, m.department_id as "departmentId"
+     from results.merit m left join results.candidates c on c.application_no = m.application_no
+     where m.revision_id = $1 order by m.rank limit $2`,
+    [rev.id, limit],
+  );
+  res.json({ revisionId: rev.id, revisionNo: rev.revisionNo, meritHash: rev.meritHash, rows: r.rows });
 });
 
 app.post('/admin/merit/rebuild', requireRole('admin'), async (req, res) => {
@@ -64,30 +67,35 @@ app.get('/departments/:id/selections', requireRole('department', 'admin'), async
   const id = String(req.params.id);
   if (req.principal!.role === 'department' && req.principal!.departmentId !== id) throw new HttpError(403, 'forbidden');
   const [rev] = await db.select().from(revisions).where(eq(revisions.status, 'PUBLISHED')).orderBy(desc(revisions.revisionNo)).limit(1);
-  if (!rev) return void res.json({ revisionNo: null, selections: [] });
-  const r = await pool.query('select application_no, rank from results.merit where revision_id = $1 and department_id = $2 order by rank', [rev.id, id]);
-  res.json({ departmentId: id, revisionNo: rev.revisionNo, selections: r.rows });
+  if (!rev) return void res.json({ departmentId: id, revisionId: null, revisionNo: null, selections: [] });
+  const r = await pool.query(
+    `select m.id, m.application_no as "applicationNo", c.id as "applicantId", m.rank
+     from results.merit m left join results.candidates c on c.application_no = m.application_no
+     where m.revision_id = $1 and m.department_id = $2 order by m.rank`,
+    [rev.id, id],
+  );
+  res.json({ departmentId: id, revisionId: rev.id, revisionNo: rev.revisionNo, selections: r.rows });
 });
 
-/** Pull-based catch-up for departments by seq; only deliveries of already PUBLISHED revisions are exposed. */
+// Only deliveries of already PUBLISHED revisions are exposed.
 app.get('/departments/:id/notifications', requireRole('department', 'admin'), async (req, res) => {
   const id = String(req.params.id);
   if (req.principal!.role === 'department' && req.principal!.departmentId !== id) throw new HttpError(403, 'forbidden');
   const after = Number(req.query.afterSeq ?? 0);
   const r = await db.execute(sql`
-    select seq, payload, status from results.department_deliveries where department_id = ${id} and seq > ${after}
+    select id, seq, status, payload from results.department_deliveries where department_id = ${id} and seq > ${after}
       and revision_no in (select revision_no from results.revisions where status = 'PUBLISHED') order by seq`);
   res.json(r.rows);
 });
 
 app.get('/admin/departments/deliveries', requireRole('admin'), async (_req, res) => {
   const r = await db.execute(sql`
-    select department_id, status, count(*)::int as n, max(attempts)::int as max_attempts, max(last_error) as last_error
+    select department_id as "departmentId", status, count(*)::int as n, max(attempts)::int as "maxAttempts", max(last_error) as "lastError"
     from results.department_deliveries group by 1, 2 order by 1`);
   res.json(r.rows);
 });
 
-/** Ops lever: makes all PENDING deliveries (optionally one department's) due now, skipping their backoff. */
+// Skips backoff so PENDING deliveries are due now.
 app.post('/admin/departments/deliveries/retry', requireRole('admin'), async (req, res) => {
   const dept = req.body?.departmentId ? String(req.body.departmentId) : null;
   const r = await db.execute(sql`
@@ -96,7 +104,7 @@ app.post('/admin/departments/deliveries/retry', requireRole('admin'), async (req
   res.json({ rescheduled: r.rowCount ?? 0 });
 });
 
-/** Test-only: destroys the derived read models (DB + cache) so scenarios can prove /admin/merit/rebuild restores them. */
+// Test-only: lets scenarios prove /admin/merit/rebuild restores the derived read models.
 app.post('/_test/results/wipe', testOnly, requireRole('admin'), async (_req, res) => {
   await db.execute(sql`delete from results.merit`);
   await db.execute(sql`delete from results.result_lookup`);
@@ -110,13 +118,13 @@ app.post('/_test/results/wipe', testOnly, requireRole('admin'), async (_req, res
   res.json({ wiped: true, cacheKeys: removed });
 });
 
-/** Invariant checks: gap-free revision numbering with reasons, nothing visible before its announced time, stored merit matches its hash, complete read model, gap-free delivery seqs. */
+// Gap-free revision numbers, nothing visible before its time, merit matches its hash, complete read model.
 app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
   const check = (rows: any[]) => ({ ok: rows.length === 0, count: rows.length, violations: rows.slice(0, 20) });
   const revs = await db.select().from(revisions).orderBy(asc(revisions.revisionNo));
   const numbering = revs.filter((r, i) => r.revisionNo !== i + 1 || (r.revisionNo > 1 && !r.reason));
   const earlyRows = (await db.execute(sql`
-    select l.application_no, l.revision_no from results.result_lookup l join results.revisions r on r.revision_no = l.revision_no
+    select l.application_no as "applicationNo", l.revision_no as "revisionNo" from results.result_lookup l join results.revisions r on r.revision_no = l.revision_no
     where l.visible_from <> r.publish_at limit 20`)).rows;
   const hashMismatch = [];
   for (const r of revs) {
@@ -126,9 +134,9 @@ app.get('/_audit/invariants', requireRole('admin'), async (_req, res) => {
     if (h !== r.meritHash) hashMismatch.push({ revisionNo: r.revisionNo });
   }
   const seqGaps = (await db.execute(sql`
-    select department_id from results.department_deliveries group by 1 having max(seq) <> count(*)`)).rows;
+    select department_id as "departmentId" from results.department_deliveries group by 1 having max(seq) <> count(*)`)).rows;
   const missingRows = (await db.execute(sql`
-    select r.revision_no from results.revisions r where r.candidates <> (select count(*) from results.result_lookup l where l.revision_no = r.revision_no)`)).rows;
+    select r.revision_no as "revisionNo" from results.revisions r where r.candidates <> (select count(*) from results.result_lookup l where l.revision_no = r.revision_no)`)).rows;
   res.json({
     inv7_revisionsNumberedWithReasons: check(numbering),
     inv6_noRowVisibleBeforeAnnouncedMinute: check(earlyRows),

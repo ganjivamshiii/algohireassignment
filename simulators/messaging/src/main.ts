@@ -1,15 +1,5 @@
-/**
- * SMS / WhatsApp vendor simulator (one process per VENDOR). Accepts messages,
- * dedupes by clientRef (a replayed send returns the original messageId), and
- * posts delivery receipts back to the notifications service.
- *
- * Faults (POST /_faults):
- *  - ratePerSec: fixed-window rate cap, excess gets 429;
- *  - dropRate: fraction of accepted messages that never get a DLR (silently lost);
- *  - dlrDelayMs: delay before the delivery receipt is sent;
- *  - down: every send returns 503.
- * Inspection: GET /_ledger (accepted/delivered/dropped, rate rejections, duplicate texts to the same number).
- */
+// SMS/WhatsApp vendor simulator, one process per vendor. Faults: ratePerSec, dropRate, dlrDelayMs, down.
+// Dedupes by clientRef so a replayed send returns the original messageId.
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 
@@ -31,7 +21,7 @@ let rejectedForRate = 0;
 let windowStart = Date.now();
 let inWindow = 0;
 
-/** Posts a DELIVERED receipt, retrying every 5s until the notifications service accepts it. */
+// Retry every 5s: a lost DLR must not leave the notification stuck in SENT.
 async function dlr(messageId: string, clientRef: string) {
   try {
     await fetch(CALLBACK_URL, {

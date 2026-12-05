@@ -1,9 +1,4 @@
-/**
- * Scanning and scoring scenarios: interrupted/duplicate uploads (7), mass human
- * review (8), late/out-of-order attendance (15), corrupt images (16), objections
- * and refunds (9), revised keys with explanation (10), and a worker crash during
- * rescoring (11).
- */
+// Scoring scenarios 7-11, 15, 16: broken uploads, human review, late attendance, corrupt images, objections, key revision, worker crash.
 import { rng } from '@ph/common';
 import { call, loginCandidate, sleep, urls, waitFor } from '../client';
 import { expectEq, type Report } from '../report';
@@ -19,9 +14,9 @@ export async function scenario07(r: Report, ctx: Ctx) {
   if (!up.fresh) {
     r.step('sheets already uploaded; the hub re-sends a batch under a new reference and drops halfway again');
     const again = await call('POST', `${urls.hub}/_control/upload`, { body: { batchSize: 500, breakAfter: 50, batchPrefix: `replay-${Date.now()}` } });
-    await waitFor('replay broke', async () => ((await call('GET', `${urls.hub}/_control/runs/${again.body.runId}`)).body.status === 'BROKEN' ? true : undefined), 120_000);
-    await call('POST', `${urls.hub}/_control/runs/${again.body.runId}/resume`);
-    await waitFor('replay done', async () => ((await call('GET', `${urls.hub}/_control/runs/${again.body.runId}`)).body.status === 'DONE' ? true : undefined), 900_000, 1000);
+    await waitFor('replay broke', async () => ((await call('GET', `${urls.hub}/_control/runs/${again.body.id}`)).body.status === 'BROKEN' ? true : undefined), 120_000);
+    await call('POST', `${urls.hub}/_control/runs/${again.body.id}/resume`);
+    await waitFor('replay done', async () => ((await call('GET', `${urls.hub}/_control/runs/${again.body.id}`)).body.status === 'DONE' ? true : undefined), 900_000, 1000);
     await sleep(5000);
   }
   const after = await scoringStatus(ctx.admin);
@@ -142,7 +137,7 @@ export async function scenario09(r: Report, ctx: Ctx) {
           if (o.status !== 201) continue;
           const pay = await call('POST', `${urls.registration}/applicants/${c.applicantId}/payments`, { token: c.token, body: { objectionId: o.body.id } });
           if (pay.status >= 300) continue;
-          await call('POST', `${urls.gateway}/orders/${pay.body.paymentId}/pay`, { body: { result: 'SUCCESS' } });
+          await call('POST', `${urls.gateway}/orders/${pay.body.id}/pay`, { body: { result: 'SUCCESS' } });
           filed++;
         }
       }
@@ -211,7 +206,7 @@ async function publishFinal(r: Report, ctx: Ctx, chaos: boolean) {
 
 async function checkRescore(r: Report, ctx: Ctx, processId: string) {
   const p = await waitProcess(ctx.admin, processId);
-  for (const run of p.runs) expectEq(r, `shift ${run.shift_id}: all ${run.total} sheets re-scored`, run.done, run.total);
+  for (const run of p.runs) expectEq(r, `shift ${run.shiftId}: all ${run.total} sheets re-scored`, run.done, run.total);
   const st = await scoringStatus(ctx.admin);
   r.check('every present candidate scored against the final key', st.completeness.complete, st.completeness.shifts);
   return { p, st };
@@ -231,8 +226,8 @@ export async function scenario10(r: Report, ctx: Ctx) {
     const sh = await call('GET', `${urls.scoring}/candidates/${p.applicationNo}/sheet`, { token: ctx.admin });
     if (sh.status !== 200 || sh.body.scores.length < 2) continue;
     const [prov, fin] = [sh.body.scores[0], sh.body.scores[sh.body.scores.length - 1]];
-    const before = await k(sh.body.shiftId, prov.key_version);
-    const after = await k(sh.body.shiftId, fin.key_version);
+    const before = await k(sh.body.shiftId, prov.keyVersion);
+    const after = await k(sh.body.shiftId, fin.keyVersion);
     let delta = 0;
     const val = (item: any, a: string) => (item.dropped ? 1 : a === '-' ? 0 : item.accepted.includes(a) ? 1 : -0.25);
     for (let i = 0; i < 150; i++) delta += val(after[i], sh.body.responses[i]) - val(before[i], sh.body.responses[i]);

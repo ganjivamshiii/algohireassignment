@@ -237,7 +237,7 @@
               }
             ],
             "url": "{{registrationUrl}}/auth/login",
-            "description": "Staff login for the **admin** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "description": "Staff login for the **admin** role (demo account). Returns `{token, role, staffId}`: a JWT signed with the platform secret (every service verifies it locally — there is no session store) and `staffId`, the demo user's fixed uuid. A session has no id of its own.",
             "auth": {
               "type": "noauth"
             },
@@ -262,6 +262,7 @@
                   "const j = pm.response.json();",
                   "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
                   "pm.test(\"role is admin\", () => pm.expect(j.role).to.eql(\"admin\"));",
+                  "pm.test(\"staffId points at who logged in\", () => pm.expect(j.staffId).to.be.a(\"string\"));",
                   "pm.collectionVariables.set(\"adminToken\", j.token);"
                 ]
               }
@@ -279,7 +280,7 @@
               }
             ],
             "url": "{{registrationUrl}}/auth/login",
-            "description": "Staff login for the **expert** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "description": "Staff login for the **expert** role (demo account). Returns `{token, role, staffId}`: a JWT signed with the platform secret (every service verifies it locally — there is no session store) and `staffId`, the demo user's fixed uuid. A session has no id of its own.",
             "auth": {
               "type": "noauth"
             },
@@ -304,6 +305,7 @@
                   "const j = pm.response.json();",
                   "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
                   "pm.test(\"role is expert\", () => pm.expect(j.role).to.eql(\"expert\"));",
+                  "pm.test(\"staffId points at who logged in\", () => pm.expect(j.staffId).to.be.a(\"string\"));",
                   "pm.collectionVariables.set(\"expertToken\", j.token);"
                 ]
               }
@@ -321,7 +323,7 @@
               }
             ],
             "url": "{{registrationUrl}}/auth/login",
-            "description": "Staff login for the **hub** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "description": "Staff login for the **hub** role (demo account). Returns `{token, role, staffId}`: a JWT signed with the platform secret (every service verifies it locally — there is no session store) and `staffId`, the demo user's fixed uuid. A session has no id of its own.",
             "auth": {
               "type": "noauth"
             },
@@ -346,6 +348,7 @@
                   "const j = pm.response.json();",
                   "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
                   "pm.test(\"role is hub\", () => pm.expect(j.role).to.eql(\"hub\"));",
+                  "pm.test(\"staffId points at who logged in\", () => pm.expect(j.staffId).to.be.a(\"string\"));",
                   "pm.collectionVariables.set(\"hubToken\", j.token);"
                 ]
               }
@@ -363,7 +366,7 @@
               }
             ],
             "url": "{{registrationUrl}}/auth/login",
-            "description": "Staff login for the **finance** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "description": "Staff login for the **finance** role (demo account). Returns `{token, role, staffId}`: a JWT signed with the platform secret (every service verifies it locally — there is no session store) and `staffId`, the demo user's fixed uuid. A session has no id of its own.",
             "auth": {
               "type": "noauth"
             },
@@ -388,6 +391,7 @@
                   "const j = pm.response.json();",
                   "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
                   "pm.test(\"role is finance\", () => pm.expect(j.role).to.eql(\"finance\"));",
+                  "pm.test(\"staffId points at who logged in\", () => pm.expect(j.staffId).to.be.a(\"string\"));",
                   "pm.collectionVariables.set(\"financeToken\", j.token);"
                 ]
               }
@@ -405,7 +409,7 @@
               }
             ],
             "url": "{{registrationUrl}}/auth/login",
-            "description": "Staff login for the **department** role (demo account). Returns a JWT signed with the platform secret; every service verifies it locally — there is no session store.",
+            "description": "Staff login for the **department** role (demo account). Returns `{token, role, staffId}`: a JWT signed with the platform secret (every service verifies it locally — there is no session store) and `staffId`, the demo user's fixed uuid. A session has no id of its own.",
             "auth": {
               "type": "noauth"
             },
@@ -430,6 +434,7 @@
                   "const j = pm.response.json();",
                   "pm.test(\"token returned\", () => pm.expect(j.token).to.be.a(\"string\"));",
                   "pm.test(\"role is department\", () => pm.expect(j.role).to.eql(\"department\"));",
+                  "pm.test(\"staffId points at who logged in\", () => pm.expect(j.staffId).to.be.a(\"string\"));",
                   "pm.collectionVariables.set(\"deptToken\", j.token);"
                 ]
               }
@@ -521,7 +526,7 @@
               }
             ],
             "url": "{{registrationUrl}}/auth/login",
-            "description": "Candidates log in with **application number + date of birth**. The token carries `applicantId`\nand `applicationNo`, and every service uses them to make sure a candidate can only ever see their own data.",
+            "description": "Candidates log in with **application number + date of birth**. Response: `{token, role, applicantId}`.\nThe token carries `applicantId` and `applicationNo`, and every service uses them to make sure a\ncandidate can only ever see their own data.",
             "auth": {
               "type": "noauth"
             },
@@ -545,6 +550,7 @@
                   "",
                   "const j = pm.response.json();",
                   "pm.test(\"candidate role\", () => pm.expect(j.role).to.eql(\"candidate\"));",
+                  "pm.test(\"applicantId is the picked applicant\", () => pm.expect(j.applicantId).to.eql(pm.collectionVariables.get(\"applicantId\")));",
                   "pm.collectionVariables.set(\"candidateToken\", j.token);"
                 ]
               }
@@ -555,7 +561,7 @@
     },
     {
       "name": "01 · Registration & payments",
-      "description": "**Service:** registration (port 3001). Owns applicants, fees, refunds and the registration snapshot.\n\n**Key ideas to look for**\n- *One open order per purpose*: asking to pay twice returns the same order (`resumed: true`), so a\n  refreshed page can never create two charges.\n- *Signals are monotonic*: gateway callbacks may arrive late, twice, or never. SUCCESS beats FAILED; a\n  second capture becomes `DUPLICATE` and is refunded automatically; a missing callback is found by the\n  reconciler polling the gateway.\n- *Snapshot*: closing registration writes one immutable, hashed file that downstream services import.",
+      "description": "**Service:** registration (port 3001). Owns applicants, fees, refunds and the registration snapshot.\n\n**Key ideas to look for**\n- *One open order per purpose*: asking to pay twice returns the same order (`resumed: true`), so a\n  refreshed page can never create two charges.\n- *Signals are monotonic*: gateway callbacks may arrive late, twice, or never. SUCCESS beats FAILED; a\n  second capture becomes `DUPLICATE` and is refunded automatically; a missing callback is found by the\n  reconciler polling the gateway.\n- *Complete application*: fee settled (PAID/WAIVED) **and** a photo uploaded. Only complete\n  applications go into the snapshot, get a seat and an admit card — the photo is mandatory.\n- *Snapshot*: closing registration writes one immutable, hashed file that downstream services import.",
       "item": [
         {
           "name": "Register a new applicant",
@@ -568,7 +574,7 @@
               }
             ],
             "url": "{{registrationUrl}}/applicants",
-            "description": "Creates an applicant. Fails with **409** once registration has closed (the seeded stack is already\nclosed after scenario 1, so 409 is the expected answer there — the test accepts both).",
+            "description": "Creates an applicant. Response: `{id, applicationNo, feeStatus}` (`id` is the applicant's uuid).\nFails with **409** once registration has closed (the seeded stack is already closed after scenario 1,\nso 409 is the expected answer there — the test accepts both). Next: upload a photo and pay the fee.",
             "auth": {
               "type": "noauth"
             },
@@ -594,6 +600,55 @@
                   "  pm.collectionVariables.set(\"newApplicantId\", a.id);",
                   "  pm.collectionVariables.set(\"newApplicationNo\", a.applicationNo);",
                   "  pm.test(\"application number assigned\", () => pm.expect(a.applicationNo).to.match(/^PH\\d{7}$/));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload photo (new applicant, mandatory)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{registrationUrl}}/applicants/{{newApplicantId}}/photo",
+            "description": "**The photo is mandatory.** An application is complete only when the fee is settled (PAID/WAIVED)\n**and** a photo is uploaded; only complete applications go into the snapshot, get a seat and an admit\ncard. A fee-settled applicant without a photo is left out (and counted in a `registration.incomplete`\nalert). Response `{id, photoKey, photoVersion}` where `id` is the applicant. Candidates do this with\ntheir own token; admin is used here so the step runs without a second login. 404 when registration\nwas already closed and no applicant was created above.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"imageBase64\": \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\n  \"contentType\": \"image/png\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"photo stored, or no new applicant\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));",
+                  "if (pm.response.code === 200) {",
+                  "  const j = pm.response.json();",
+                  "  pm.test(\"id is the new applicant\", () => pm.expect(j.id).to.eql(pm.collectionVariables.get(\"newApplicantId\")));",
+                  "  pm.test(\"first photo version\", () => pm.expect(j.photoVersion).to.be.above(0));",
                   "}"
                 ]
               }
@@ -737,7 +792,10 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "pm.test(\"photo version increased\", () => pm.expect(pm.response.json().photoVersion).to.be.above(0));"
+                  "",
+                  "const j = pm.response.json();",
+                  "pm.test(\"id is the applicant\", () => pm.expect(j.id).to.eql(pm.collectionVariables.get(\"applicantId\")));",
+                  "pm.test(\"photo version increased\", () => pm.expect(j.photoVersion).to.be.above(0));"
                 ]
               }
             }
@@ -749,7 +807,7 @@
             "method": "POST",
             "header": [],
             "url": "{{registrationUrl}}/applicants/{{newApplicantId}}/payments",
-            "description": "Opens (or resumes) the ₹500 order at the gateway. Only works for the applicant you created above\n(seeded applicants have already paid). Run it twice: the second call returns the **same** `paymentId`\nwith `resumed: true`.",
+            "description": "Opens (or resumes) the ₹500 order at the gateway. Only works for the applicant you created above\n(seeded applicants have already paid). Response: `{id, applicantId, status, amount, payUrl, resumed}`\nwhere `id` is the payment id. Run it twice: the second call returns the **same** `id` with `resumed: true`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -768,7 +826,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"order opened or resumed\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 403, 404, 409]));",
-                  "if (pm.response.code < 300) pm.collectionVariables.set(\"newPaymentId\", pm.response.json().paymentId);"
+                  "if (pm.response.code < 300) pm.collectionVariables.set(\"newPaymentId\", pm.response.json().id);"
                 ]
               }
             }
@@ -974,7 +1032,7 @@
             "method": "POST",
             "header": [],
             "url": "{{registrationUrl}}/admin/registration/close",
-            "description": "Queues the snapshot job (idempotent: fixed jobId). It streams paid applicants into a gzipped NDJSON\nfile in object storage, records its sha256, and emits **RegistrationClosed**. Allocation, results and\nnotifications import from that file and verify the hash.",
+            "description": "Queues the snapshot job (idempotent: fixed jobId). It streams complete applications (fee settled\nand photo uploaded; the rest raise a `registration.incomplete` alert) into a gzipped NDJSON\nfile in object storage, records its sha256, and emits **RegistrationClosed**. Allocation, results and\nnotifications import from that file and verify the hash.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1078,7 +1136,7 @@
               }
             ],
             "url": "{{allocationUrl}}/admin/allocation/runs",
-            "description": "Request a COMMIT. On the seeded stack it's already done, so expect **409** with the existing run id — that's the guard working.",
+            "description": "Request a COMMIT (202 `{id, kind}`). On the seeded stack it's already done, so expect **409** `{error, runId}` where `runId` points at the existing committed run — that's the guard working.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1150,7 +1208,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"queued\", () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));",
-                  "if (pm.response.code === 202) pm.collectionVariables.set(\"allocationRunId\", pm.response.json().runId);"
+                  "if (pm.response.code === 202) pm.collectionVariables.set(\"allocationRunId\", pm.response.json().id);"
                 ]
               }
             }
@@ -1196,7 +1254,7 @@
             "method": "GET",
             "header": [],
             "url": "{{allocationUrl}}/admin/centres/occupancy",
-            "description": "Seats vs assigned per centre and shift. Invariant 2: assigned ≤ seats.",
+            "description": "Seats vs assigned per centre and shift: aggregate rows `{centreId, code, districtId, status, shiftId, seats, assigned, groundSeats}` (no id of their own). Invariant 2: assigned ≤ seats.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1231,7 +1289,7 @@
             "method": "GET",
             "header": [],
             "url": "{{allocationUrl}}/admin/roster?limit=20&after=",
-            "description": "Keyset pagination: pass the last `application_no` as `after` for the next page. Filter with `centre=`.\nHub staff can read it (to print attendance sheets) but not change anything.",
+            "description": "Rows `{id, applicationNo, applicantId, centreCode, shiftId, seatId, centreId}` (`id` = seat assignment).\nKeyset pagination: pass the last row's `applicationNo` as `after` for the next page. Filter with `centre=`.\nOnly complete applications (fee settled + photo) are seated. Hub staff can read it (to print attendance\nsheets) but not change anything.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1249,7 +1307,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const rows = pm.response.json();",
+                  "if (rows.length) pm.test(\"camelCase row\", () => pm.expect(rows[0]).to.include.keys(\"id\", \"applicationNo\", \"applicantId\", \"centreCode\", \"shiftId\"));"
                 ]
               }
             }
@@ -1298,7 +1359,7 @@
             "method": "POST",
             "header": [],
             "url": "{{allocationUrl}}/admin/admit-cards/runs",
-            "description": "Creates cards for everyone seated who doesn't have a live card yet. Safe to call again — it only fills gaps.",
+            "description": "Creates cards for everyone seated who doesn't have a live card yet (only complete applications are seated, so a candidate without a photo gets no card). Response `{id, total, chunks}`, `id` = card run. Safe to call again — it only fills gaps.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1317,7 +1378,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 202\", () => pm.response.to.have.status(202));",
-                  "pm.collectionVariables.set(\"cardRunId\", pm.response.json().runId);"
+                  "pm.collectionVariables.set(\"cardRunId\", pm.response.json().id);"
                 ]
               }
             }
@@ -1445,7 +1506,7 @@
               }
             ],
             "url": "{{allocationUrl}}/admin/centres/{{centreCode}}/cancel",
-            "description": "⚠️ **Changes data.** Cancels the busiest centre (picked by *Centre occupancy*). In one transaction:\nretires its seats, moves every candidate (ground floor for accessibility, same shift, nearest district\nfirst), revokes old cards and queues new ones at urgent priority. Each moved candidate gets exactly one\nSMS. Calling it again returns the same run (`alreadyCancelled: true`). This is scenario 3.",
+            "description": "⚠️ **Changes data.** Cancels the busiest centre (picked by *Centre occupancy*). In one transaction:\nretires its seats, moves every candidate (ground floor for accessibility, same shift, nearest district\nfirst), revokes old cards and queues new ones at urgent priority. Each moved candidate gets exactly one\nSMS. Response `{id, centreId, alreadyCancelled, moved, unplaced, cardsQueued}` (`id` = the RELOCATE run).\nCalling it again returns the same `id` (`alreadyCancelled: true`). This is scenario 3.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1475,6 +1536,7 @@
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
                   "",
                   "const j = pm.response.json();",
+                  "pm.test(\"relocate run id\", () => pm.expect(j.id).to.be.a(\"string\"));",
                   "pm.test(\"everyone moved or reported\", () => pm.expect(j.moved + j.unplaced).to.be.at.least(0));"
                 ]
               }
@@ -1572,7 +1634,7 @@
               }
             ],
             "url": "{{hubUrl}}/_control/upload",
-            "description": "Uploads every sheet in batches. `breakAfter` cuts the upload mid-way (resume with the runs endpoint),\n`duplicateBatch` re-sends a batch (must be harmless).",
+            "description": "Uploads every sheet in batches. Response `{id, sheets, batches}` (`id` = simulator run). `breakAfter`\ncuts the upload mid-way (resume with `POST /_control/runs/:id/resume`), `duplicateBatch` re-sends a\nbatch (must be harmless).",
             "auth": {
               "type": "noauth"
             },
@@ -1710,7 +1772,7 @@
               }
             ],
             "url": "{{scoringUrl}}/hub/batches",
-            "description": "The pre-request script draws a valid OMR answer sheet (SVG with a checksummed machine-readable layer)\nfor the current candidate and puts its sha256 in the manifest. Re-opening the same `batchRef` with the\nsame manifest returns the same batch (idempotent).",
+            "description": "The pre-request script draws a valid OMR answer sheet (SVG with a checksummed machine-readable layer)\nfor the current candidate and puts its sha256 in the manifest. Response `{id, hubId, batchRef, status,\nexpected, received, missing}` (`id` = batch). Re-opening the same `batchRef` with the same manifest\nreturns the same batch (idempotent).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1756,7 +1818,7 @@
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
                   "",
                   "const b = pm.response.json();",
-                  "pm.collectionVariables.set(\"batchId\", b.id || b.batchId);",
+                  "pm.collectionVariables.set(\"batchId\", b.id);",
                   "pm.test(\"sheet 1 still missing\", () => pm.expect(JSON.stringify(b)).to.include(\"1\"));"
                 ]
               }
@@ -1774,7 +1836,7 @@
               }
             ],
             "url": "{{scoringUrl}}/hub/batches/{{batchId}}/sheets/1",
-            "description": "Raw bytes, not JSON: the server hashes exactly what arrives and compares with the manifest. Edit one\ncharacter of the body and send again: **422 checksum mismatch**.",
+            "description": "Raw bytes, not JSON: the server hashes exactly what arrives and compares with the manifest. Response\n`{id, batchId, sheetNo, sha256}` (`id` = upload item). Edit one character of the body and send again:\n**422 checksum mismatch**.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1874,7 +1936,7 @@
             "method": "GET",
             "header": [],
             "url": "{{scoringUrl}}/admin/review-queue?limit=5",
-            "description": "Sheets needing a human. Saves the first one's id.",
+            "description": "Sheets needing a human: `{total, items: [{id, applicationNo, shiftId, centreCode, imageKey, createdAt, applicantId}]}`. Saves the first one's id.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -1943,7 +2005,7 @@
               }
             ],
             "url": "{{scoringUrl}}/admin/review/{{reviewSheetId}}",
-            "description": "150 characters, `A`–`D` or `-` for blank. The sheet becomes `READ` (by `HUMAN`) and is scored.",
+            "description": "150 characters, `A`–`D` or `-` for blank. The sheet becomes `READ` (by `HUMAN`) and is scored.\nResponse `{id, applicantId, status}` (`id` = the sheet).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2005,7 +2067,7 @@
             "method": "GET",
             "header": [],
             "url": "{{scoringUrl}}/candidates/{{applicationNo}}/sheet",
-            "description": "Candidate's own responses, who read the sheet (MACHINE/HUMAN), and marks against every key version.",
+            "description": "Candidate's own responses, who read the sheet (MACHINE/HUMAN), and marks against every key version. `id` is the sheet; `scores[]` are `{id, keyId, keyVersion, keyStatus, raw, correct, wrong, blank, droppedAwarded, computedAt}`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2085,7 +2147,7 @@
               }
             ],
             "url": "{{registrationUrl}}/applicants/{{applicantId}}/payments",
-            "description": "Same payment machinery as the exam fee, purpose `OBJECTION:<id>`. When it succeeds, registration emits\n**FeePaid** and scoring moves the objection from PENDING_PAYMENT to SUBMITTED.",
+            "description": "Same payment machinery as the exam fee, purpose `OBJECTION:<id>`; the response `id` is the payment. When it succeeds, registration emits\n**FeePaid** and scoring moves the objection from PENDING_PAYMENT to SUBMITTED.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2113,7 +2175,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"order opened\", () => pm.expect(pm.response.code).to.be.oneOf([200, 201, 404, 409]));",
-                  "if (pm.response.code < 300) pm.collectionVariables.set(\"objectionPaymentId\", pm.response.json().paymentId);"
+                  "if (pm.response.code < 300) pm.collectionVariables.set(\"objectionPaymentId\", pm.response.json().id);"
                 ]
               }
             }
@@ -2241,7 +2303,7 @@
               }
             ],
             "url": "{{scoringUrl}}/admin/keys/final",
-            "description": "⚠️ Starts a long process: final key per shift from the decisions, re-score every sheet in chunks\n(crash-safe, scenario 11), then normalise. Poll the process below.",
+            "description": "⚠️ Starts a long process: final key per shift from the decisions, re-score every sheet in chunks\n(crash-safe, scenario 11), then normalise. Response `{keys: [{id, shiftId, version}], processId}`.\nPoll the process below.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2432,7 +2494,7 @@
               }
             ],
             "url": "{{resultsUrl}}/admin/results/revisions",
-            "description": "⚠️ Publishes results. Needs FINAL keys and a normalisation version. `publishAt` in the future keeps it\ninvisible until then; a correction (revision ≥ 2) must have a reason.",
+            "description": "⚠️ Publishes results. Needs FINAL keys and a normalisation version. `publishAt` in the future keeps it\ninvisible until then; a correction (revision ≥ 2) must have a reason. Response\n`{id, revisionNo, publishAt, candidates, changed?, meritHash}` (`id` = the revision).",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2459,7 +2521,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"scheduled or refused with a reason\", () => pm.expect(pm.response.code).to.be.oneOf([201, 400, 404, 409]));"
+                  "pm.test(\"scheduled or refused with a reason\", () => pm.expect(pm.response.code).to.be.oneOf([201, 400, 404, 409]));",
+                  "if (pm.response.code === 201) pm.collectionVariables.set(\"revisionNo\", pm.response.json().revisionNo);"
                 ]
               }
             }
@@ -2471,7 +2534,7 @@
             "method": "GET",
             "header": [],
             "url": "{{resultsUrl}}/admin/results/revisions/{{revisionNo}}/merit?limit=20",
-            "description": "Ranked by normalised marks, then fewer wrong answers, then earlier date of birth. Departments filled round-robin by vacancies.",
+            "description": "Ranked by normalised marks, then fewer wrong answers, then earlier date of birth. Departments filled round-robin by vacancies. `{revisionId, revisionNo, meritHash, rows: [{id, applicationNo, applicantId, rank, raw, normalised, wrong, departmentId}]}`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2489,7 +2552,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"readable\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));"
+                  "pm.test(\"readable\", () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));",
+                  "if (pm.response.code === 200 && pm.response.json().rows.length) pm.test(\"camelCase merit row\", () => pm.expect(pm.response.json().rows[0]).to.include.keys(\"id\", \"applicationNo\", \"departmentId\"));"
                 ]
               }
             }
@@ -2579,7 +2643,7 @@
             "method": "GET",
             "header": [],
             "url": "{{resultsUrl}}/departments/DEPT01/selections",
-            "description": "A department sees only its own selections (403 for another id).",
+            "description": "A department sees only its own selections (403 for another id). `{departmentId, revisionId, revisionNo, selections: [{id, applicationNo, applicantId, rank}]}`; `DEPT01` is the department's id.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2609,7 +2673,7 @@
             "method": "GET",
             "header": [],
             "url": "{{resultsUrl}}/departments/DEPT01/notifications?afterSeq=0",
-            "description": "Pull alternative to the webhook: ordered by `seq`, so a department can catch up after downtime.",
+            "description": "Pull alternative to the webhook: ordered by `seq`, so a department can catch up after downtime. Each item is `{id, seq, status, payload}`; `payload` is the webhook body `{id, departmentId, seq, revisionId, revisionNo, reason, publishedAt, selections, added, removed}` and its `id` (the delivery id, also the `x-ph-delivery-id` header) is what departments dedupe on.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2627,7 +2691,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "const items = pm.response.json();",
+                  "if (items.length) pm.test(\"payload id is the delivery id\", () => pm.expect(items[0].payload.id).to.eql(items[0].id));"
                 ]
               }
             }
@@ -2639,7 +2706,7 @@
             "method": "GET",
             "header": [],
             "url": "{{resultsUrl}}/admin/departments/deliveries",
-            "description": "Per department: delivered vs pending, attempts, last error.",
+            "description": "Per department: delivered vs pending, attempts, last error — aggregate rows `{departmentId, status, n, maxAttempts, lastError}`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2924,7 +2991,7 @@
             "method": "GET",
             "header": [],
             "url": "{{notificationsUrl}}/admin/notifications/reach?kind=RESULT&ref=1",
-            "description": "`audience` vs `reachedCandidates` (delivered on any channel), and how many needed the WhatsApp fallback.",
+            "description": "`audience` vs `reachedCandidates` (delivered on any channel), and `viaFallback`: how many needed the WhatsApp fallback.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2954,7 +3021,7 @@
             "method": "GET",
             "header": [],
             "url": "{{notificationsUrl}}/admin/notifications/candidate/{{applicationNo}}",
-            "description": "Every message this candidate got, per channel, with sent/delivered times.",
+            "description": "Every message this candidate got, per channel: `{id, applicantId, kind, ref, channel, status, sentAt, deliveredAt}`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -3300,7 +3367,14 @@
             "url": "{{registrationUrl}}/_ops/alerts",
             "description": "Shared alert list: corrupt images, dead-lettered jobs, failing deliveries, unreachable candidates.",
             "auth": {
-              "type": "noauth"
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
             }
           },
           "event": [

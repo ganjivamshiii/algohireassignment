@@ -2,21 +2,10 @@ import { sql } from 'drizzle-orm';
 import { clock, getQueue, httpJson, logger, raiseAlert, type Tx } from '@ph/common';
 import { CHANNELS, db, type Channel } from './db';
 
-/**
- * Candidate notifications over SMS with WhatsApp fallback.
- *
- * The notifications table is the source of truth and the work queue:
- *   QUEUED -> ENQUEUED (handed to BullMQ) -> SENT (vendor accepted)
- *          -> DELIVERED | FAILED, or UNCONFIRMED if no receipt arrives in time.
- * FAILED/UNCONFIRMED SMS triggers a WhatsApp copy. The unique
- * (application_no, kind, ref, channel) key means each candidate gets each message
- * at most once per channel, however many times events or sweeps replay.
- */
+// The notifications table is both source of truth and work queue. The unique (application_no, kind, ref, channel)
+// key gives at-most-once per channel however often events or sweeps replay.
 
-/**
- * Bulk-inserts QUEUED rows (idempotent via ON CONFLICT). Candidates without a
- * contact record are silently skipped. Can run inside an event handler's tx.
- */
+// ON CONFLICT makes it idempotent; candidates without a contact are skipped. Safe inside an event handler's tx.
 export async function createNotifications(tx: Tx | typeof db, applicationNos: string[], kind: string, ref: string, channel: Channel, text: (no: string) => string) {
   const now = await clock.now();
   let created = 0;
@@ -33,11 +22,7 @@ export async function createNotifications(tx: Tx | typeof db, applicationNos: st
   return created;
 }
 
-/**
- * Moves QUEUED rows to ENQUEUED and pushes them onto the per-channel queue.
- * SKIP LOCKED lets several tick workers dispatch without double-claiming rows.
- * Rows stuck in ENQUEUED for 15 minutes (lost job) are re-enqueued.
- */
+// SKIP LOCKED lets several tick workers dispatch without double-claiming; ENQUEUED rows stuck 15 min (lost job) are re-enqueued.
 export async function dispatch() {
   let n = 0;
   for (const channel of Object.keys(CHANNELS) as Channel[]) {
@@ -57,12 +42,8 @@ export async function dispatch() {
   return n;
 }
 
-/**
- * Sends one message. clientRef = our notification id, which the vendor echoes in
- * delivery receipts. 429 and 5xx throw so BullMQ retries with backoff; other 4xx
- * are permanent and mark the row FAILED (which triggers fallback). Status updates
- * are guarded so a receipt that already arrived is never overwritten.
- */
+// 429/5xx throw so BullMQ retries; other 4xx are permanent → FAILED, which triggers WhatsApp fallback.
+// clientRef = our notification id, so vendor receipts match back and duplicates are deduped.
 export async function send(id: string) {
   const r = (await db.execute(sql`
     select n.id, n.channel, n.text, n.status, c.phone from notifications.notifications n
@@ -87,7 +68,7 @@ export async function send(id: string) {
   return 'sent';
 }
 
-/** Applies a vendor delivery receipt (DLR). Accepted even for UNCONFIRMED rows: a late DLR still counts as delivered. */
+// A late receipt still counts, so UNCONFIRMED rows are accepted too.
 export async function receipt(channel: Channel, clientRef: string, status: string) {
   const now = await clock.now();
   const next = status === 'DELIVERED' ? 'DELIVERED' : 'FAILED';
@@ -96,12 +77,7 @@ export async function receipt(channel: Channel, clientRef: string, status: strin
     where id = ${clientRef} and channel = ${channel} and status in ('ENQUEUED', 'SENT', 'UNCONFIRMED')`);
 }
 
-/**
- * Every tick: SENT messages past the channel's confirmation window become
- * UNCONFIRMED. UNCONFIRMED or FAILED messages on a channel with a fallback get a
- * fallback-channel copy (once, via the unique key); on the last channel we alert
- * that those candidates may be unreachable.
- */
+// Fallback copy is created once via the unique key; on the last channel we alert that candidates may be unreachable.
 export async function reconcile() {
   const now = await clock.now();
   let fallbacks = 0;

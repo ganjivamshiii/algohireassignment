@@ -9,11 +9,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from './env';
 
-/**
- * S3-compatible object storage (MinIO in dev) for snapshots, admit-card PDFs,
- * OMR sheets and other immutable artefacts. Services store keys in Postgres and
- * bytes here.
- */
+// Services keep keys in Postgres and immutable bytes (snapshots, PDFs, OMR sheets) here.
 
 function client(endpoint: string) {
   return new S3Client({
@@ -30,7 +26,7 @@ const publicS3 = client(env.s3.publicEndpoint);
 const Bucket = env.s3.bucket;
 
 export const storage = {
-  /** Idempotent; tolerates another service creating the bucket concurrently at boot. */
+  // Tolerates another service creating the bucket concurrently at boot.
   async ensureBucket(): Promise<void> {
     try {
       await s3.send(new HeadBucketCommand({ Bucket }));

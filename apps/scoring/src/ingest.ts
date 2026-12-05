@@ -1,19 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
-import { clock, getQueue, HttpError, PermanentError, PRIORITY, raiseAlert, readSheet, sha256, storage } from '@ph/common';
+import { clock, getQueue, hashUuid, HttpError, PermanentError, PRIORITY, raiseAlert, readSheet, sha256, storage } from '@ph/common';
 import { db, INGEST_QUEUE, SCORING_QUEUE } from './db';
-import { rejectedImages, sheetConflicts, sheets, uploadBatches, uploadItems } from './schema';
+import { candidates, rejectedImages, sheetConflicts, sheets, uploadBatches, uploadItems } from './schema';
 
-/**
- * OMR scan ingestion from exam-centre hubs.
- *
- * Upload protocol: a hub opens a batch with a manifest {sheetNo: sha256}, PUTs
- * each sheet, then completes. Every step is idempotent and resumable, so a flaky
- * hub link just retries. Sheets are content-addressed by sha256, which makes
- * re-uploads and the same sheet arriving via two batches harmless.
- */
+// Every upload step is idempotent and resumable, and sheets are content-addressed by sha256, so hub retries
+// and the same sheet arriving via two batches are harmless.
 
-/** Idempotent on (hubId, batchRef). Reusing a ref with a different manifest is a 409, never a silent merge. */
+// Reusing a batchRef with a different manifest is a 409, never a silent merge.
 export async function openBatch(hubId: string, batchRef: string, manifest: Record<string, string>) {
   const count = Object.keys(manifest).length;
   if (count === 0) throw new HttpError(400, 'empty manifest');
@@ -26,21 +20,17 @@ export async function openBatch(hubId: string, batchRef: string, manifest: Recor
   return batchState(b!.id);
 }
 
-/** Returns which sheets are still missing so a hub can resume an interrupted upload. */
+// Lets a hub resume an interrupted upload by reporting only the missing sheets.
 export async function batchState(batchId: string) {
   const [b] = await db.select().from(uploadBatches).where(eq(uploadBatches.id, batchId));
   if (!b) throw new HttpError(404, 'no such batch');
   const got = await db.select({ sheetNo: uploadItems.sheetNo }).from(uploadItems).where(eq(uploadItems.batchId, batchId));
   const have = new Set(got.map((g) => g.sheetNo));
   const missing = Object.keys(b.manifest as object).map(Number).filter((n) => !have.has(n)).sort((x, y) => x - y);
-  return { batchId: b.id, hubId: b.hubId, batchRef: b.batchRef, status: b.status, expected: b.sheetCount, received: have.size, missing };
+  return { id: b.id, hubId: b.hubId, batchRef: b.batchRef, status: b.status, expected: b.sheetCount, received: have.size, missing };
 }
 
-/**
- * Verifies the bytes against the manifest hash (catches truncated transfers),
- * stores them once under a content-addressed key, and enqueues ingest. Repeat
- * uploads are no-ops thanks to the content key, ON CONFLICT and jobId dedupe.
- */
+// Hash check catches truncated transfers; content key, ON CONFLICT and jobId dedupe make repeat uploads no-ops.
 export async function receiveSheet(batchId: string, sheetNo: number, body: Buffer) {
   const [b] = await db.select().from(uploadBatches).where(eq(uploadBatches.id, batchId));
   if (!b) throw new HttpError(404, 'no such batch');
@@ -48,11 +38,19 @@ export async function receiveSheet(batchId: string, sheetNo: number, body: Buffe
   if (!expected) throw new HttpError(400, `sheet ${sheetNo} not in manifest`);
   const sha = sha256(body);
   if (sha !== expected) throw new HttpError(422, 'checksum mismatch: incomplete or damaged transfer, resend');
-  const imageKey = `sheets/${sha}.svg`;
+  // The sheet's id comes from its bytes, so a re-uploaded image lands on the same file and the same row.
+  const imageKey = `scoring/omr-sheets/${hashUuid(sha)}.svg`;
   if (!(await storage.exists(imageKey))) await storage.put(imageKey, body, 'image/svg+xml');
-  await db.insert(uploadItems).values({ batchId, sheetNo, sha256: sha, receivedAt: await clock.now() }).onConflictDoNothing();
+  const [ins] = await db
+    .insert(uploadItems)
+    .values({ batchId, sheetNo, sha256: sha, receivedAt: await clock.now() })
+    .onConflictDoNothing()
+    .returning({ id: uploadItems.id });
+  // A repeat upload hits the conflict, so fetch the existing item to return the same id.
+  const item =
+    ins ?? (await db.select({ id: uploadItems.id }).from(uploadItems).where(and(eq(uploadItems.batchId, batchId), eq(uploadItems.sheetNo, sheetNo))))[0];
   await getQueue(INGEST_QUEUE).add('ingest', { sha, imageKey }, { jobId: `ingest-${sha}` });
-  return { sheetNo, sha256: sha };
+  return { id: item?.id ?? null, batchId, sheetNo, sha256: sha };
 }
 
 export async function completeBatch(batchId: string) {
@@ -64,15 +62,8 @@ export async function completeBatch(batchId: string) {
   return s;
 }
 
-/**
- * Reads a stored sheet into a `sheets` row. Outcomes:
- *  - same image seen before: return the existing sheet (idempotent);
- *  - corrupt: recorded in rejected_images, alerted, and failed permanently;
- *  - a DIFFERENT image for an already-scanned candidate: recorded as a conflict
- *    and alerted, never scored, because we can't tell which sheet is genuine;
- *  - unreadable responses: stored as NEEDS_REVIEW for a human;
- *  - otherwise READ and queued for scoring.
- */
+// A DIFFERENT image for an already-scanned candidate is a conflict: alerted and never scored, since we can't
+// tell which sheet is genuine. Corrupt images fail permanently; unreadable ones go to human review.
 export async function ingest(sha: string, imageKey: string) {
   const [already] = await db.select({ id: sheets.id }).from(sheets).where(eq(sheets.sha256, sha));
   if (already) return { sheetId: already.id, duplicate: true };
@@ -92,7 +83,7 @@ export async function ingest(sha: string, imageKey: string) {
     await raiseAlert('scan.conflicting_sheet', `second, different sheet for ${read.applicationNo}; not scored`, { existing: existing.sha256, sha });
     return { conflict: true };
   }
-  const id = randomUUID();
+  const id = hashUuid(sha);
   await db
     .insert(sheets)
     .values({
@@ -107,33 +98,41 @@ export async function ingest(sha: string, imageKey: string) {
       readBy: read.kind === 'read' ? 'MACHINE' : null,
       createdAt: await clock.now(),
     })
-    .onConflictDoNothing({ target: sheets.sha256 });
+    .onConflictDoNothing();
   if (read.kind === 'read') await enqueueScore(id);
   return { sheetId: id, status: read.kind === 'read' ? 'READ' : 'NEEDS_REVIEW' };
 }
 
-/** `suffix` forces a new job when a sheet must be rescored after its earlier job already ran. */
+// suffix forces a fresh job when a sheet must be rescored after its earlier job already ran.
 export async function enqueueScore(sheetId: string, suffix = '') {
   await getQueue(SCORING_QUEUE).add('sheet', { sheetId }, { jobId: `score-${sheetId}${suffix}`, priority: PRIORITY.normal });
 }
 
 export async function reviewQueue(limit: number) {
   const r = await db.execute(sql`
-    select id, application_no, shift_id, centre_code, image_key, created_at
-    from scoring.sheets where read_status = 'NEEDS_REVIEW' order by created_at limit ${limit}`);
+    select s.id, s.application_no as "applicationNo", s.shift_id as "shiftId", s.centre_code as "centreCode",
+           s.image_key as "imageKey", s.created_at as "createdAt", c.id as "applicantId"
+    from scoring.sheets s left join scoring.candidates c on c.application_no = s.application_no
+    where s.read_status = 'NEEDS_REVIEW' order by s.created_at limit ${limit}`);
   const total = (await db.execute(sql`select count(*)::int as n from scoring.sheets where read_status = 'NEEDS_REVIEW'`)).rows[0] as any;
   return { total: total.n, items: r.rows };
 }
 
-/** Human transcription for a NEEDS_REVIEW sheet. The status guard makes concurrent reviewers race safely: only one wins. */
+// Status guard makes concurrent reviewers race safely: only one wins.
 export async function submitReview(sheetId: string, responses: string, reviewer: string) {
   if (!/^[ABCD-]{150}$/.test(responses)) throw new HttpError(400, 'responses must be 150 chars of A-D or -');
   const res = await db
     .update(sheets)
     .set({ readStatus: 'READ', responses, readBy: 'HUMAN', reviewedBy: reviewer })
     .where(and(eq(sheets.id, sheetId), eq(sheets.readStatus, 'NEEDS_REVIEW')))
-    .returning({ id: sheets.id });
+    .returning({ id: sheets.id, applicationNo: sheets.applicationNo });
   if (!res[0]) throw new HttpError(409, 'sheet is not awaiting review');
   await enqueueScore(sheetId, '-reviewed');
-  return { sheetId, status: 'READ' };
+  return { id: sheetId, applicantId: await applicantIdOf(res[0].applicationNo), status: 'READ' };
+}
+
+// Null when the candidate was not in the RegistrationClosed snapshot scoring received.
+export async function applicantIdOf(applicationNo: string): Promise<string | null> {
+  const [c] = await db.select({ id: candidates.id }).from(candidates).where(eq(candidates.applicationNo, applicationNo));
+  return c?.id ?? null;
 }

@@ -1,8 +1,4 @@
-/**
- * Results scenarios: publication at an announced minute with scoring stopped
- * (12), SMS throttling/drops with WhatsApp fallback (13), a correction revision
- * with departments down (14), and rebuilding a deleted merit list (18).
- */
+// Results scenarios 12 (publish with scoring down), 13 (SMS throttling and WhatsApp fallback), 14 (correction with departments down), 18 (rebuild merit list).
 import { call, sleep, urls, waitFor, waitHealthy } from '../client';
 import { dockerAvailable, startService, stopService } from '../docker';
 import { expectEq, type Report } from '../report';
@@ -158,9 +154,15 @@ export async function scenario13(r: Report, ctx: Ctx) {
     await setClock(ctx.admin, new Date(t.getTime() + 5 * 60_000));
     return undefined;
   }, 600_000, 5000);
-  r.step(`reached ${final.reachedCandidates}/${final.audience} candidates; ${final.via_fallback} via WhatsApp fallback`);
+  r.step(`reached ${final.reachedCandidates}/${final.audience} candidates; ${final.viaFallback} via WhatsApp fallback`);
   expectEq(r, 'every candidate reached on at least one channel', final.reachedCandidates, final.audience);
-  r.check('the silently dropped SMS were found and resent on WhatsApp', final.via_fallback >= smsLedger.dropped, { fallback: final.via_fallback, dropped: smsLedger.dropped });
+  // The vendor ledger also counts drops of earlier admit-card SMS, so compare on our side: every
+  // result SMS that was never confirmed must have its WhatsApp fallback.
+  const summary = (await call('GET', `${urls.notifications}/admin/notifications/summary`, { token: ctx.admin })).body as any[];
+  const n = (ch: string, st: string[]) => summary.filter((x) => x.kind === 'RESULT' && x.ref === '1' && x.channel === ch && st.includes(x.status)).reduce((a, x) => a + x.n, 0);
+  const unconfirmed = n('SMS', ['UNCONFIRMED', 'FAILED']);
+  const fallbacks = n('WHATSAPP', ['QUEUED', 'ENQUEUED', 'SENT', 'DELIVERED', 'UNCONFIRMED', 'FAILED']);
+  r.check('every unconfirmed result SMS was resent on WhatsApp', unconfirmed > 0 && fallbacks === unconfirmed, { unconfirmed, fallbacks, vendorDroppedAllTime: smsLedger.dropped });
   const wa = (await call('GET', `${urls.whatsapp}/_ledger`)).body;
   expectEq(r, 'no duplicate SMS', smsLedger.duplicateMessages, 0);
   expectEq(r, 'no duplicate WhatsApp message', wa.duplicateMessages, 0);
@@ -202,10 +204,10 @@ export async function scenario14(r: Report, ctx: Ctx) {
   const merit = (await call('GET', `${urls.results}/admin/results/revisions/${sched.revisionNo}/merit?limit=5000`, { token: ctx.admin })).body.rows as any[];
   const people = (await call('GET', `${urls.registration}/admin/applicants?feeStatus=SETTLED&limit=5000`, { token: ctx.admin })).body as any[];
   const dobs = new Map(people.map((x) => [x.applicationNo, x.dob]));
-  const changedOne = merit.find((m) => dobs.has(m.application_no));
+  const changedOne = merit.find((m) => dobs.has(m.applicationNo));
   if (changedOne) {
     const look = await waitFor('candidate sees revision', async () => {
-      const x = await call('GET', `${urls.results}/results/${changedOne.application_no}?dob=${dobs.get(changedOne.application_no)}`);
+      const x = await call('GET', `${urls.results}/results/${changedOne.applicationNo}?dob=${dobs.get(changedOne.applicationNo)}`);
       return x.body?.current?.revisionNo === sched.revisionNo ? x.body : undefined;
     }, 60_000, 1000);
     r.check('the candidate sees every revision and its reason', look.revisions.length >= 2 && look.current.reason.startsWith('Correction'), look.revisions);
@@ -218,7 +220,7 @@ export async function scenario14(r: Report, ctx: Ctx) {
   }, 120_000, 2000);
   r.check('departments that are up got the correction', true, deliveredExceptDown.departments.DEPT01);
   const pending = (await call('GET', `${urls.results}/admin/departments/deliveries`, { token: ctx.admin })).body as any[];
-  r.check('deliveries to the down departments are pending, not lost', pending.some((x) => x.department_id === 'DEPT05' && x.status === 'PENDING'), pending.filter((x) => x.status === 'PENDING'));
+  r.check('deliveries to the down departments are pending, not lost', pending.some((x) => x.departmentId === 'DEPT05' && x.status === 'PENDING'), pending.filter((x) => x.status === 'PENDING'));
 
   const now = await clockNow(ctx.admin);
   await setClock(ctx.admin, new Date(now.getTime() + 24 * 3600_000));
@@ -254,7 +256,7 @@ export async function scenario18(r: Report, ctx: Ctx) {
   const latest = revs[revs.length - 1];
   const before = (await call('GET', `${urls.results}/admin/results/revisions/${latest.revisionNo}/merit?limit=100000`, { token: ctx.admin })).body;
   const people = (await call('GET', `${urls.registration}/admin/applicants?feeStatus=SETTLED&limit=50`, { token: ctx.admin })).body as any[];
-  const p = people.find((x) => before.rows.some((m: any) => m.application_no === x.applicationNo)) ?? people[0];
+  const p = people.find((x) => before.rows.some((m: any) => m.applicationNo === x.applicationNo)) ?? people[0];
   const lookBefore = await call('GET', `${urls.results}/results/${p.applicationNo}?dob=${p.dob}`);
   await call('POST', `${urls.results}/_test/results/wipe`, { token: ctx.admin });
   r.step(`merit list and read model deleted (${before.rows.length} rows in revision ${latest.revisionNo})`);
