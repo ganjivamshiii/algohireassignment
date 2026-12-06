@@ -11,6 +11,12 @@ The exam platform for the (fictional) Saptagiri State Recruitment Board. It cove
 
 Every one of the brief's 18 scenarios is reproducible with one command, plus a 19th of our own (a real-size photo upload through the web front door). A runner injects the fault, then checks every invariant against live data.
 
+## Architecture
+
+![High-level design: five services, each with its own schema, talking through outbox events on BullMQ](docs/diagrams/hld.png)
+
+Editable source: [docs/diagrams/hld.excalidraw](docs/diagrams/hld.excalidraw). Mechanism-level detail is in the `lld`, `problem` and `scenarios` diagrams next to it.
+
 ## Run it (only Docker needed)
 
 ```bash

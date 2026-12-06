@@ -68,7 +68,8 @@ async function main() {
     for (const id of ORDER) console.log(`${id.padStart(2)}  ${SCENARIOS[id].title}`);
     return;
   }
-  await waitHealthy();
+  // The load test needs only the services it calls, so it can run with others stopped (e.g. scoring killed on purpose).
+  await waitHealthy(cmd === 'load' ? ['registration', 'results', 'allocation'] : undefined);
   const admin = await loginStaff();
   if (cmd === 'invariants') {
     const r = new Report('Invariants');

@@ -80,6 +80,6 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | undefined |
   throw new Error(`timed out waiting for: ${what}${last ? ` (last error: ${(last as Error).message})` : ''}`);
 }
 
-export async function waitHealthy() {
-  for (const [name, u] of Object.entries(urls)) await waitFor(`${name} healthy`, async () => (await call('GET', `${u}/health`)).status === 200, 120_000, 1000);
+export async function waitHealthy(only?: (keyof typeof urls)[]) {
+  for (const [name, u] of Object.entries(urls).filter(([n]) => !only || only.includes(n as keyof typeof urls))) await waitFor(`${name} healthy`, async () => (await call('GET', `${u}/health`)).status === 200, 120_000, 1000);
 }
