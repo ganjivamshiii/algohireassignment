@@ -1936,7 +1936,7 @@
             "method": "GET",
             "header": [],
             "url": "{{scoringUrl}}/admin/review-queue?limit=5",
-            "description": "Sheets needing a human: `{total, items: [{id, applicationNo, shiftId, centreCode, imageKey, createdAt, applicantId}]}`. Saves the first one's id.",
+            "description": "Sheets needing a human: `{total, items: [{id, applicationNo, shiftId, centreCode, receivedAt, applicantId}]}`. Saves the first one's id.",
             "auth": {
               "type": "bearer",
               "bearer": [

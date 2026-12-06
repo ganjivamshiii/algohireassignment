@@ -52,12 +52,15 @@ export const payments = schema.table(
     amount: integer('amount').notNull(),
     status: text('status').notNull(),
     gatewayTxnId: text('gateway_txn_id'),
+    // Business times on the platform clock (scenarios move it); audit columns stay on real time.
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+    statusChangedAt: timestamp('status_changed_at', { withTimezone: true }).notNull(),
   }),
   (t) => [
     uniqueIndex('payments_one_live_per_purpose')
       .on(t.applicantId, t.purpose)
       .where(sql`status in ('CREATED','PENDING','SUCCESS')`),
-    index('payments_status_idx').on(t.status, t.lastModifiedAt),
+    index('payments_status_idx').on(t.status, t.statusChangedAt),
   ],
 );
 

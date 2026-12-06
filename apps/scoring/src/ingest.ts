@@ -14,7 +14,7 @@ export async function openBatch(hubId: string, batchRef: string, manifest: Recor
   if (count === 0) throw new HttpError(400, 'empty manifest');
   await db
     .insert(uploadBatches)
-    .values({ id: randomUUID(), hubId, batchRef, sheetCount: count, manifest, status: 'RECEIVING', createdAt: await clock.now() })
+    .values({ id: randomUUID(), hubId, batchRef, sheetCount: count, manifest, status: 'RECEIVING' })
     .onConflictDoNothing();
   const [b] = await db.select().from(uploadBatches).where(and(eq(uploadBatches.hubId, hubId), eq(uploadBatches.batchRef, batchRef)));
   if (JSON.stringify(b!.manifest) !== JSON.stringify(manifest)) throw new HttpError(409, 'batch ref reused with a different manifest');
@@ -75,14 +75,14 @@ export async function ingest(sha: string) {
 
   const read = readSheet(await storage.get(imageKey));
   if (read.kind === 'corrupt') {
-    await db.insert(rejectedImages).values({ sha256: sha, reason: read.reason, createdAt: await clock.now() }).onConflictDoNothing();
+    await db.insert(rejectedImages).values({ sha256: sha, reason: read.reason }).onConflictDoNothing();
     await raiseAlert('scan.corrupt_image', `corrupt sheet image ${sha.slice(0, 12)}: ${read.reason}`, { sha, imageKey });
     throw new PermanentError(`corrupt image: ${read.reason}`);
   }
 
   const [existing] = await db.select().from(sheets).where(eq(sheets.applicationNo, read.applicationNo));
   if (existing) {
-    await db.insert(sheetConflicts).values({ applicationNo: read.applicationNo, existingSha: existing.sha256, newSha: sha, createdAt: await clock.now() });
+    await db.insert(sheetConflicts).values({ applicationNo: read.applicationNo, existingSha: existing.sha256, newSha: sha });
     await raiseAlert('scan.conflicting_sheet', `second, different sheet for ${read.applicationNo}; not scored`, { existing: existing.sha256, sha });
     return { conflict: true };
   }
@@ -97,7 +97,6 @@ export async function ingest(sha: string) {
       readStatus: read.kind === 'read' ? 'READ' : 'NEEDS_REVIEW',
       responses: read.kind === 'read' ? read.responses : null,
       readBy: read.kind === 'read' ? 'MACHINE' : null,
-      createdAt: await clock.now(),
     })
     // Only an identical image is a harmless repeat. A second sheet for the same candidate must raise, so the retry
     // takes the conflict path above instead of being silently dropped.
@@ -114,7 +113,7 @@ export async function enqueueScore(sheetId: string, suffix = '') {
 export async function reviewQueue(limit: number) {
   const r = await db.execute(sql`
     select s.id, s.application_no as "applicationNo", s.shift_id as "shiftId", s.centre_code as "centreCode",
-           s.created_at as "createdAt", c.id as "applicantId"
+           s.created_at as "receivedAt", c.id as "applicantId"
     from scoring.sheets s left join scoring.candidates c on c.application_no = s.application_no
     where s.read_status = 'NEEDS_REVIEW' order by s.created_at limit ${limit}`);
   const total = (await db.execute(sql`select count(*)::int as n from scoring.sheets where read_status = 'NEEDS_REVIEW'`)).rows[0] as any;

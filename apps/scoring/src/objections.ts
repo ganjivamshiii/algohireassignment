@@ -19,7 +19,7 @@ export async function fileObjection(applicantId: string, applicationNo: string, 
   const id = randomUUID();
   const inserted = await db
     .insert(objections)
-    .values({ id, applicantId, applicationNo, shiftId: sheet.shiftId, q, claimedAnswer, status: 'PENDING_PAYMENT', createdAt: await clock.now() })
+    .values({ id, applicantId, applicationNo, shiftId: sheet.shiftId, q, claimedAnswer, status: 'PENDING_PAYMENT' })
     .onConflictDoNothing()
     .returning();
   if (inserted[0]) return inserted[0];

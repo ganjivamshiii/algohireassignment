@@ -187,7 +187,7 @@ app.post('/admin/registration/close', requireRole('admin'), async (_req, res) =>
 
 app.get('/admin/registration/snapshot', requireRole('admin'), async (_req, res) => {
   const rows = await db.select().from(snapshots);
-  res.json(rows);
+  res.json(rows.map((s) => ({ id: s.id, count: s.count, sha256: s.sha256, closedAt: s.createdAt })));
 });
 
 app.get('/_audit/invariants', requireRole('admin', 'finance'), async (_req, res) => {

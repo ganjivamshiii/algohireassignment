@@ -77,7 +77,7 @@ export async function recordAttendance(centreCode: string, shiftId: number, reco
 export async function startProcess(kind: string, reason: string, shiftKeys: { shiftId: number; keyId: string }[]) {
   const id = randomUUID();
   const now = await clock.now();
-  await db.insert(processes).values({ id, kind, state: shiftKeys.length ? 'RESCORING' : 'NORMALISING', reason, createdAt: now, lastModifiedAt: now });
+  await db.insert(processes).values({ id, kind, state: shiftKeys.length ? 'RESCORING' : 'NORMALISING', reason });
   for (const sk of shiftKeys) await startRescore(id, sk.shiftId, sk.keyId);
   if (!shiftKeys.length) await enqueueNormalise(id);
   return id;
@@ -87,7 +87,7 @@ export async function startProcess(kind: string, reason: string, shiftKeys: { sh
 async function startRescore(processId: string, shiftId: number, keyId: string) {
   const runId = randomUUID();
   await db.transaction(async (tx) => {
-    await tx.insert(rescoreRuns).values({ id: runId, processId, shiftId, keyId, total: 0, status: 'RUNNING', createdAt: await clock.now() });
+    await tx.insert(rescoreRuns).values({ id: runId, processId, shiftId, keyId, total: 0, status: 'RUNNING' });
     const r = await tx.execute(sql`
       insert into scoring.rescore_items (run_id, sheet_id, chunk_no, status)
       select ${runId}, id, ((row_number() over (order by id)) - 1) / ${RESCORE_CHUNK}, 'QUEUED'
@@ -136,7 +136,7 @@ async function maybeAdvance(processId: string) {
   const open = await db.execute(sql`select 1 from scoring.rescore_runs where process_id = ${processId} and status <> 'DONE' limit 1`);
   if (open.rows.length) return;
   const r = await db.execute(sql`
-    update scoring.processes set state = case when kind = 'RESCORE' then 'DONE' else 'NORMALISING' end, last_modified_at = now()
+    update scoring.processes set state = case when kind = 'RESCORE' then 'DONE' else 'NORMALISING' end
     where id = ${processId} and state = 'RESCORING' returning state`);
   if ((r.rows[0] as any)?.state === 'NORMALISING') await enqueueNormalise(processId);
 }
@@ -181,7 +181,7 @@ export async function runNormalisation(processId: string) {
   if (!proc || proc.state === 'DONE') return 'done';
   const c = await completeness();
   if (!c.complete) {
-    await db.update(processes).set({ state: 'BLOCKED', detail: c, lastModifiedAt: await clock.now() }).where(eq(processes.id, processId));
+    await db.update(processes).set({ state: 'BLOCKED', detail: c }).where(eq(processes.id, processId));
     logger.warn({ processId }, 'normalisation blocked: scoring incomplete');
     return { blocked: true, completeness: c };
   }
@@ -253,7 +253,7 @@ export async function runNormalisation(processId: string) {
     // The snapshot was uploaded before this tx; a crash here leaves an orphan object but no published version.
     const v = (await tx.execute(sql`select coalesce(max(version), 0) + 1 as v from scoring.normalisation_versions`)).rows[0] as any;
     const version = Number(v.v);
-    await tx.insert(normalisationVersions).values({ id, version, keys, stats: statsJson, reason: proc.reason, candidates: out.length, sha256: sha, createdAt: await clock.now() });
+    await tx.insert(normalisationVersions).values({ id, version, keys, stats: statsJson, reason: proc.reason, candidates: out.length, sha256: sha });
     for (let i = 0; i < out.length; i += 10_000) {
       const part = out.slice(i, i + 10_000);
       await tx.execute(sql`
@@ -261,7 +261,7 @@ export async function runNormalisation(processId: string) {
         select ${id}, a, s, r, n from unnest(${sql.param(part.map((p) => p.applicationNo))}::text[], ${sql.param(part.map((p) => p.scoreId))}::uuid[],
           ${sql.param(part.map((p) => p.raw))}::numeric[], ${sql.param(part.map((p) => p.normalised))}::numeric[]) as t(a, s, r, n)`);
     }
-    await tx.update(processes).set({ state: 'DONE', normVersionId: id, detail: { version }, lastModifiedAt: await clock.now() }).where(eq(processes.id, processId));
+    await tx.update(processes).set({ state: 'DONE', normVersionId: id, detail: { version } }).where(eq(processes.id, processId));
     await emit<NormalisationCompletedV1>(tx, outbox, {
       type: EVENT_TYPES.NormalisationCompleted,
       version: 1,
@@ -295,7 +295,7 @@ export async function sweepScoring() {
   // 20s debounce: a BLOCKED process is retried periodically until completeness passes.
   const blocked = await db.execute(sql`select id from scoring.processes where state in ('BLOCKED', 'NORMALISING') and last_modified_at < now() - interval '20 seconds'`);
   for (const p of blocked.rows as { id: string }[]) {
-    await db.execute(sql`update scoring.processes set state = 'NORMALISING', last_modified_at = now() where id = ${p.id} and state = 'BLOCKED'`);
+    await db.execute(sql`update scoring.processes set state = 'NORMALISING' where id = ${p.id} and state = 'BLOCKED'`);
     await enqueueNormalise(p.id, `-s${bucket}`);
   }
   return { rescoreSheets: n, stuckRuns: stuck.rows.length, retriedProcesses: blocked.rows.length };

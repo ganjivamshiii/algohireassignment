@@ -117,18 +117,18 @@ export async function cancelCentre(code: string, reason: string, by: string) {
 
     const runId = randomUUID();
     await tx.execute(sql`
-      insert into allocation.allocation_runs (id, kind, snapshot_id, status, assigned, unallocated, outside_preference, detail, created_at, finished_at)
+      insert into allocation.allocation_runs (id, kind, snapshot_id, status, assigned, unallocated, outside_preference, detail, finished_at)
       values (${runId}, 'RELOCATE', ${snap.snapshotId}, 'DONE', ${plan.moves.length}, ${plan.unplaced.length},
               ${plan.moves.filter((m) => m.preferenceRank === 0).length},
-              ${JSON.stringify({ centreCode: code, reason, by, affected: affected.length })}::jsonb, ${now}, ${now})`);
+              ${JSON.stringify({ centreCode: code, reason, by, affected: affected.length })}::jsonb, ${now})`);
 
     // Retire the old seat first: the partial unique index allows only one ACTIVE seat per applicant.
     await tx.execute(sql`update allocation.seat_assignments set status = 'RELOCATED' where centre_id = ${centre.id} and status = 'ACTIVE'`);
     if (plan.moves.length) {
       const m = plan.moves;
       await tx.execute(sql`
-        insert into allocation.seat_assignments (id, applicant_id, seat_id, centre_id, shift_id, run_id, preference_rank, status, created_at)
-        select gen_random_uuid(), a, s, c, sh, ${runId}, r, 'ACTIVE', ${now}
+        insert into allocation.seat_assignments (id, applicant_id, seat_id, centre_id, shift_id, run_id, preference_rank, status)
+        select gen_random_uuid(), a, s, c, sh, ${runId}, r, 'ACTIVE'
         from unnest(${sql.param(m.map((x) => x.applicantId))}::uuid[], ${sql.param(m.map((x) => x.seat.id))}::uuid[],
                     ${sql.param(m.map((x) => x.seat.centreId))}::uuid[], ${sql.param(m.map((x) => x.seat.shift))}::smallint[],
                     ${sql.param(m.map((x) => x.preferenceRank))}::smallint[]) as t(a, s, c, sh, r)`);

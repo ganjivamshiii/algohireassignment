@@ -125,7 +125,7 @@ app.get('/admin/scoring/status', requireRole('admin', 'expert'), async (_req, re
     sheets: counts.rows,
     rejectedImages: (rejected.rows[0] as any).n,
     completeness: await completeness(),
-    normalisationVersions: versions.map((v) => ({ id: v.id, version: v.version, reason: v.reason, candidates: v.candidates, createdAt: v.createdAt })),
+    normalisationVersions: versions.map((v) => ({ id: v.id, version: v.version, reason: v.reason, candidates: v.candidates, computedAt: v.createdAt })),
     objections: await objectionSummary(),
   });
 });

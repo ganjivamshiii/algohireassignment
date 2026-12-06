@@ -45,7 +45,7 @@ export interface KeyChange {
 
 export async function insertKey(tx: Tx, shiftId: number, version: number, status: string, reason: string, items: KeyItem[]) {
   const id = randomUUID();
-  await tx.insert(answerKeys).values({ id, shiftId, version, status, reason, createdAt: await clock.now() });
+  await tx.insert(answerKeys).values({ id, shiftId, version, status, reason });
   await tx.insert(answerKeyItems).values(items.map((i) => ({ keyId: id, q: i.q, accepted: i.accepted, dropped: i.dropped })));
   return id;
 }

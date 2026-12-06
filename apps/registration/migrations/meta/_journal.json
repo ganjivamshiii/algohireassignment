@@ -22,6 +22,13 @@
       "when": 1796498252804,
       "tag": "0002_drop_stored_paths",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796537542349,
+      "tag": "0003_payment_business_times",
+      "breakpoints": true
     }
   ]
 }

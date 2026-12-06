@@ -93,7 +93,7 @@ if (which.includes('snapshot')) {
     const key = snapshotPath(id);
     await storage.put(key, body, 'application/gzip');
     await db.transaction(async (tx) => {
-      await tx.insert(snapshots).values({ id, sha256, count: lines.length, createdAt: await clock.now() });
+      await tx.insert(snapshots).values({ id, sha256, count: lines.length });
       await emit<RegistrationClosedV1>(tx, outbox, {
         type: EVENT_TYPES.RegistrationClosed,
         version: 1,

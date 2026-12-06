@@ -87,7 +87,7 @@ function Overview() {
         </Button>
       </div>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat label="Registration snapshot" value={fmt(snap[0]?.count)} hint={snap[0] ? `closed ${when(snap[0].createdAt)}` : 'registration open'} />
+        <Stat label="Registration snapshot" value={fmt(snap[0]?.count)} hint={snap[0] ? `closed ${when(snap[0].closedAt)}` : 'registration open'} />
         <Stat label="Seated" value={fmt(commit?.assigned)} hint={commit ? `${fmt(commit.unallocated)} unallocated · ${fmt(commit.outsidePreference)} outside preference` : 'no committed run'} />
         <Stat label="Sheets read" value={fmt(sheetsRead)} hint={`${fmt(review)} awaiting human review · ${fmt(scoring.rejectedImages)} rejected images`} />
         <Stat label="Latest result revision" value={latestRev ? `#${latestRev.revisionNo}` : '—'} hint={latestRev ? `${latestRev.status} · ${when(latestRev.publishAt)}` : 'nothing scheduled'} />

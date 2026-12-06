@@ -68,7 +68,7 @@ export async function seedApplicants(count: number, seed: number) {
     );
     if (pay.id.length) {
       await pool.query(
-        `insert into registration.payments (id, applicant_id, purpose, amount, status, gateway_txn_id, created_at, last_modified_at)
+        `insert into registration.payments (id, applicant_id, purpose, amount, status, gateway_txn_id, opened_at, status_changed_at)
          select id, applicant, 'EXAM_FEE', $4, 'SUCCESS', 'seed-' || id, at, at
          from unnest($1::uuid[], $2::uuid[], $3::timestamptz[]) as t(id, applicant, at)`,
         [pay.id, pay.applicant, pay.at, config.examFee],

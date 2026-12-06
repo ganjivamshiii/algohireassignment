@@ -25,8 +25,10 @@ info:
     **Tracing.** Every response carries the trace id header; send it on requests to
     join an existing trace.
 
-    **Audit fields.** Persisted entities have `id` (uuid) plus `createdAt`,
-    `createdBy`, `lastModifiedAt`, `lastModifiedBy`.
+    **Audit fields.** Every table also stores `created_at`, `created_by`,
+    `last_modified_at`, `last_modified_by` (real time, for the database's own trail). They are
+    never part of a response: business times have their own names (`appliedAt`, `publishAt`,
+    `closedAt`, ...).
 
     **Identity rules.** Every entity has exactly one uuid. The service that owns the
     entity mints it (registration mints applicants); local copies in other services
@@ -1724,7 +1726,7 @@ paths:
                         version: { type: integer }
                         reason: { type: string }
                         candidates: { type: integer }
-                        createdAt: { type: string, format: date-time }
+                        computedAt: { type: string, format: date-time }
                   objections:
                     type: object
                     description: Count of objections by status.
@@ -2445,15 +2447,11 @@ components:
     Entity:
       type: object
       description: |
-        The entity's one uuid (`id`) plus audit columns carried by every persisted row. Local
-        copies of another service's entity (e.g. a candidate) reuse the owner's uuid as `id`.
-      required: [id, createdAt, createdBy, lastModifiedAt, lastModifiedBy]
+        The entity's one uuid (`id`). Local copies of another service's entity (e.g. a candidate)
+        reuse the owner's uuid as `id`. Audit columns stay in the database and are not returned.
+      required: [id]
       properties:
         id: { type: string, format: uuid }
-        createdAt: { type: string, format: date-time }
-        createdBy: { type: string, description: 'Actor, e.g. "admin:admin" or "system".' }
-        lastModifiedAt: { type: string, format: date-time }
-        lastModifiedBy: { type: string }
 
     Alert:
       type: object
@@ -2566,9 +2564,9 @@ components:
         - $ref: '#/components/schemas/Entity'
         - type: object
           properties:
-            key: { type: string, description: Object storage key of the snapshot. }
-            sha256: { type: string }
             count: { type: integer }
+            sha256: { type: string }
+            closedAt: { type: string, format: date-time, description: When registration closed and this snapshot was taken. }
 
     ImportedSnapshot:
       allOf:
@@ -2679,7 +2677,7 @@ components:
               applicationNo: { type: string }
               shiftId: { type: integer }
               centreCode: { type: string }
-              createdAt: { type: string, format: date-time }
+              receivedAt: { type: string, format: date-time }
               applicantId: { type: string, format: uuid }
 
     AnswerKey:

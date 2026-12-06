@@ -91,7 +91,7 @@ export async function scheduleRevision(o: { normVersionId?: string; publishAt: D
     // Unique revision_no plus one_scheduled_revision make a concurrent second schedule fail here instead of forking history.
     await tx.insert(revisions).values({
       id, revisionNo, normVersionId, reason, publishAt: o.publishAt, status: 'SCHEDULED', meritHash: hash,
-      candidates: merit.length, changed: prevRev ? changed.length : null, createdBy: o.by, createdAt: now,
+      candidates: merit.length, changed: prevRev ? changed.length : null, createdBy: o.by,
     });
     for (let i = 0; i < merit.length; i += 5000) {
       const part = merit.slice(i, i + 5000);
@@ -208,8 +208,8 @@ async function publishRevision(id: string) {
         removed: before.filter((x) => !afterSet.has(x.applicationNo)).map((x) => x.applicationNo),
       };
       await tx.execute(sql`
-        insert into results.department_deliveries (id, department_id, seq, revision_no, payload, status, next_attempt_at, created_at)
-        values (${payload.id}, ${d.id}, ${seq}, ${rev.revisionNo}, ${JSON.stringify(payload)}::jsonb, 'PENDING', ${rev.publishAt}, ${await clock.now()})`);
+        insert into results.department_deliveries (id, department_id, seq, revision_no, payload, status, next_attempt_at)
+        values (${payload.id}, ${d.id}, ${seq}, ${rev.revisionNo}, ${JSON.stringify(payload)}::jsonb, 'PENDING', ${rev.publishAt})`);
     }
   });
 }

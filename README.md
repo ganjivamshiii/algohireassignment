@@ -53,7 +53,7 @@ docker compose down -v                       # wipe everything and start again
 
 Import [postman/ParikshaHub.postman_collection.json](postman/ParikshaHub.postman_collection.json) (plus the optional `ParikshaHub-local` environment).
 
-- **103 requests in 10 folders**, following one exam from registration to results.
+- **104 requests in 10 folders**, following one exam from registration to results.
 - Every request explains what it does and why. Its **Tests** tab asserts the rule involved, often one of the brief's invariants.
 - **Getting started:** run folder *00 · Start here* first. It logs in every role and picks a candidate.
 - **Load test:** folder *09* is built for Postman's Performance runner.

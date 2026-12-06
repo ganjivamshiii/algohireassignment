@@ -12,8 +12,8 @@ export async function createNotifications(tx: Tx | typeof db, applicationNos: st
   for (let i = 0; i < applicationNos.length; i += 5000) {
     const part = applicationNos.slice(i, i + 5000);
     const r = await tx.execute(sql`
-      insert into notifications.notifications (id, application_no, kind, ref, channel, text, status, created_at, last_modified_at)
-      select gen_random_uuid(), a, ${kind}, ${ref}, ${channel}, t, 'QUEUED', ${now}, ${now}
+      insert into notifications.notifications (id, application_no, kind, ref, channel, text, status)
+      select gen_random_uuid(), a, ${kind}, ${ref}, ${channel}, t, 'QUEUED'
       from unnest(${sql.param(part)}::text[], ${sql.param(part.map(text))}::text[]) as x(a, t)
       where exists (select 1 from notifications.contacts c where c.application_no = a)
       on conflict do nothing`);
@@ -27,7 +27,7 @@ export async function dispatch() {
   let n = 0;
   for (const channel of Object.keys(CHANNELS) as Channel[]) {
     const rows = await db.execute(sql`
-      update notifications.notifications set status = 'ENQUEUED', last_modified_at = now()
+      update notifications.notifications set status = 'ENQUEUED'
       where id in (select id from notifications.notifications where channel = ${channel} and status = 'QUEUED' order by created_at limit 5000 for update skip locked)
       returning id`);
     const ids = (rows.rows as { id: string }[]).map((r) => r.id);
@@ -57,13 +57,13 @@ export async function send(id: string) {
   const now = await clock.now();
   if (res.status >= 400 && res.status < 500) {
     await db.execute(sql`
-      update notifications.notifications set status = 'FAILED', last_modified_at = ${now}
+      update notifications.notifications set status = 'FAILED'
       where id = ${id} and status in ('QUEUED', 'ENQUEUED')`);
     return 'rejected';
   }
   if (res.status >= 300) throw new Error(`vendor ${res.status}`);
   await db.execute(sql`
-    update notifications.notifications set status = 'SENT', vendor_id = ${res.body.messageId}, sent_at = ${now}, last_modified_at = ${now}
+    update notifications.notifications set status = 'SENT', vendor_id = ${res.body.messageId}, sent_at = ${now}
     where id = ${id} and status in ('QUEUED', 'ENQUEUED')`);
   return 'sent';
 }
@@ -73,7 +73,7 @@ export async function receipt(channel: Channel, clientRef: string, status: strin
   const now = await clock.now();
   const next = status === 'DELIVERED' ? 'DELIVERED' : 'FAILED';
   await db.execute(sql`
-    update notifications.notifications set status = ${next}, delivered_at = ${next === 'DELIVERED' ? now : null}, last_modified_at = ${now}
+    update notifications.notifications set status = ${next}, delivered_at = ${next === 'DELIVERED' ? now : null}
     where id = ${clientRef} and channel = ${channel} and status in ('ENQUEUED', 'SENT', 'UNCONFIRMED')`);
 }
 
@@ -85,7 +85,7 @@ export async function reconcile() {
     const ch = CHANNELS[channel];
     const cutoff = new Date(now.getTime() - ch.confirmWithinMs);
     const unconfirmed = await db.execute(sql`
-      update notifications.notifications set status = 'UNCONFIRMED', last_modified_at = ${now}
+      update notifications.notifications set status = 'UNCONFIRMED'
       where channel = ${channel} and status = 'SENT' and sent_at < ${cutoff}
       returning application_no, kind, ref, text`);
     const failed = ch.fallback

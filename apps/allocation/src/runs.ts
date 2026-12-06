@@ -19,7 +19,7 @@ export async function requestRun(kind: 'COMMIT' | 'VERIFY') {
   if (!snap) throw new HttpError(409, 'no registration snapshot imported yet');
   const id = randomUUID();
   try {
-    await db.insert(allocationRuns).values({ id, kind, snapshotId: snap.snapshotId, status: 'QUEUED', createdAt: await clock.now() });
+    await db.insert(allocationRuns).values({ id, kind, snapshotId: snap.snapshotId, status: 'QUEUED' });
   } catch (e: any) {
     if (e?.cause?.code === '23505' || e?.code === '23505') {
       const [existing] = await db
@@ -119,8 +119,8 @@ export async function executeRun(runId: string) {
     for (let i = 0; i < result.assignments.length; i += BATCH) {
       const part = result.assignments.slice(i, i + BATCH);
       await tx.execute(sql`
-        insert into allocation.seat_assignments (id, applicant_id, seat_id, centre_id, shift_id, run_id, preference_rank, status, created_at)
-        select gen_random_uuid(), a, s, c, sh, ${runId}, r, 'ACTIVE', ${now}
+        insert into allocation.seat_assignments (id, applicant_id, seat_id, centre_id, shift_id, run_id, preference_rank, status)
+        select gen_random_uuid(), a, s, c, sh, ${runId}, r, 'ACTIVE'
         from unnest(${sql.param(part.map((x) => x.applicantId))}::uuid[], ${sql.param(part.map((x) => x.seat.id))}::uuid[],
                     ${sql.param(part.map((x) => x.seat.centreId))}::uuid[], ${sql.param(part.map((x) => x.seat.shift))}::smallint[],
                     ${sql.param(part.map((x) => x.preferenceRank))}::smallint[]) as t(a, s, c, sh, r)`);

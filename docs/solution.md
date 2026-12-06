@@ -77,7 +77,7 @@ Each scenario's injected fault, what could go wrong and how it is prevented: [di
 
 Every scenario runs with `docker compose run --rm runner scenario <n>`. After each one, the runner also re-checks every invariant across all services and the simulators' own ledgers (gateway money, vendor messages, department receipts).
 
-Final run on a fresh stack (`docker compose run --rm runner all`, seed 42), after the code-review fixes: **scenarios 1–18 all passed, 705/705 checks**. Scenario 19 (our own addition, not in the brief) then passed on the same stack, 54/54, and scenario 5 passed a second time there (41/41), showing the scenarios can be re-run. `runner all` now runs all 19.
+Final run on a fresh stack (`docker compose run --rm runner all`, seed 42), after the code-review, config and audit-time fixes: **all 19 scenarios passed in one run, 759/759 checks**. Afterwards no row in any of the 52 tables (839,873 rows) had `last_modified_at` earlier than `created_at`. Scenario 19 is our own addition, not in the brief. Scenario 5 was also run a second time on a used stack (41/41), showing the scenarios can be re-run.
 
 | # | Scenario | Result | Checks |
 |---:|---|---|---:|
@@ -109,9 +109,11 @@ Scenario 19 exists because scenarios 1–18 call the services directly with a 1�
 
 | Flow | Requests | Req/s | p50 | p95 | p99 | max | Errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Result lookup (application no + DOB) | 59,028 | **1,963** | 44 ms | 101 ms | 152 ms | 444 ms | 0 |
-| Result lookup with wrong DOB (probing) | 25,979 | **2,593** | 32 ms | 79 ms | 111 ms | 168 ms | 0 (all 404, nothing revealed) |
-| Admit-card status (authenticated) | 14,058 | **466** | 190 ms | 370 ms | 459 ms | 732 ms | 0 |
+| Result lookup (application no + DOB) | 56,719 | **1,889** | 43 ms | 108 ms | 195 ms | 494 ms | 0 (1,660 were 404: absent candidates have no result) |
+| Result lookup with wrong DOB (probing) | 22,000 | **2,195** | 38 ms | 87 ms | 157 ms | 294 ms | 0 (all 404, nothing revealed) |
+| Admit-card status (authenticated) | 17,518 | **581** | 161 ms | 269 ms | 320 ms | 491 ms | 0 |
+
+A run started straight after the 45-minute scenario suite measured about a third less (1,256 lookups/s) while background queues were still draining; the table is the warm run that followed.
 
 Two other measurements come from the scenarios:
 - **Scenario 6:** card-status checks *during* a 19k-card bulk run reached 549/s at p95 143 ms, and generation kept going.

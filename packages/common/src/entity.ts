@@ -50,7 +50,7 @@ export async function installAuditTriggers(db: NodePgDatabase<any>, schema: stri
     create or replace function "${schema}".stamp_audit() returns trigger language plpgsql as $$
     begin
       if new.last_modified_at is not distinct from old.last_modified_at then
-        new.last_modified_at := now();
+        new.last_modified_at := clock_timestamp(); -- not now(): that is the tx start, which can precede the row's own created_at
       end if;
       if new.last_modified_by is not distinct from old.last_modified_by then
         new.last_modified_by := coalesce(nullif(current_setting('ph.actor', true), ''), 'system');

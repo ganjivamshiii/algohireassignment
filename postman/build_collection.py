@@ -408,7 +408,7 @@ of everything else continues (scenario 8).
 **Answer keys**: provisional key → objections (₹100, refunded if upheld) → final key → re-score →
 normalise. Every mark is traceable to (sheet, key version) — invariant 5.
 """, [
-    req("Review queue", "GET", "{{scoringUrl}}/admin/review-queue?limit=5", "Sheets needing a human: `{total, items: [{id, applicationNo, shiftId, centreCode, imageKey, createdAt, applicantId}]}`. Saves the first one's id.",
+    req("Review queue", "GET", "{{scoringUrl}}/admin/review-queue?limit=5", "Sheets needing a human: `{total, items: [{id, applicationNo, shiftId, centreCode, receivedAt, applicantId}]}`. Saves the first one's id.",
         token="expertToken", tests=ok(200, """
 const q = pm.response.json();
 if (q.items.length) pm.collectionVariables.set("reviewSheetId", q.items[0].id);

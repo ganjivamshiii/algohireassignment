@@ -125,7 +125,7 @@ export function startOutboxRelay(db: Db, schema: string, intervalMs = 200): () =
         );
       }
       await tx.execute(
-        sql`update ${sql.raw(`"${schema}".outbox`)} set published_at = now() where id = any(${sql.param(rows.map((r) => r.id))}::uuid[])`,
+        sql`update ${sql.raw(`"${schema}".outbox`)} set published_at = clock_timestamp() where id = any(${sql.param(rows.map((r) => r.id))}::uuid[])`,
       );
       return rows.length;
     });

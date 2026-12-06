@@ -27,13 +27,13 @@ export async function startCardRun() {
   const runId = randomUUID();
   const now = await clock.now();
   const { total } = await db.transaction(async (tx) => {
-    await tx.insert(cardRuns).values({ id: runId, status: 'RUNNING', total: 0, chunks: 0, createdAt: now });
+    await tx.insert(cardRuns).values({ id: runId, status: 'RUNNING', total: 0, chunks: 0 });
     const res = await tx.execute(sql`
-      insert into allocation.admit_cards (id, applicant_id, assignment_id, version, status, run_id, chunk_no, qr_token, created_at)
+      insert into allocation.admit_cards (id, applicant_id, assignment_id, version, status, run_id, chunk_no, qr_token)
       select gen_random_uuid(), sa.applicant_id, sa.id,
              coalesce((select max(version) from allocation.admit_cards x where x.applicant_id = sa.applicant_id), 0) + 1,
              'QUEUED', ${runId}, ((row_number() over (order by sa.applicant_id)) - 1) / ${CARD_CHUNK},
-             replace(gen_random_uuid()::text, '-', ''), ${now}
+             replace(gen_random_uuid()::text, '-', '')
       from allocation.seat_assignments sa
       where sa.status = 'ACTIVE'
         and not exists (select 1 from allocation.admit_cards c where c.applicant_id = sa.applicant_id and c.status <> 'REVOKED')`);
@@ -209,7 +209,6 @@ export async function reissueCard(tx: Tx, applicantId: string, reason: string): 
     version: live.version + 1,
     status: 'QUEUED',
     qrToken: randomUUID().replaceAll('-', ''),
-    createdAt: now,
   });
   return newId;
 }
@@ -222,7 +221,7 @@ export async function rerenderCards(opts: { limit?: number; exclude?: string[]; 
   const now = await clock.now();
   const exclude = opts.exclude ?? [];
   const total = await db.transaction(async (tx) => {
-    await tx.insert(cardRuns).values({ id: runId, status: 'RUNNING', total: 0, chunks: 0, createdAt: now });
+    await tx.insert(cardRuns).values({ id: runId, status: 'RUNNING', total: 0, chunks: 0 });
     const res = await tx.execute(sql`
       with pick as (
         select id, row_number() over (order by applicant_id) as rn from allocation.admit_cards

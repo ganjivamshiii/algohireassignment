@@ -10,11 +10,15 @@ import { currentTraceId, TRACE_HEADER, withTrace } from './trace';
 
 // Shared scaffolding so every service gets the same trace propagation, auth, ops endpoints and error mapping.
 
+const AUDIT_FIELDS = new Set(['createdAt', 'createdBy', 'lastModifiedAt', 'lastModifiedBy']);
+
 // Trace context is set up before auth so the actor is recorded against the right trace.
 // /_test endpoints exist only when env.testControls is on; `replay` exposes the admin outbox replay.
 export function createApp(opts: { replay?: { db: any; schema: string } } = {}) {
   const app = express();
   app.disable('x-powered-by');
+  // Audit columns are for the database's own trail, never the API contract: dropped from every response body.
+  app.set('json replacer', (key: string, value: unknown) => (AUDIT_FIELDS.has(key) ? undefined : value));
   app.use(
     express.json({
       limit: '8mb',

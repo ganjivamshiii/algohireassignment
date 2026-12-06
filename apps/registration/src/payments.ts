@@ -44,7 +44,7 @@ export async function startPayment(applicantId: string, purpose: string, amount:
     if (existing) return { payment: existing, created: false };
     const [p] = await tx
       .insert(payments)
-      .values({ id: randomUUID(), applicantId, purpose, amount, status: 'CREATED', createdAt: now, lastModifiedAt: now })
+      .values({ id: randomUUID(), applicantId, purpose, amount, status: 'CREATED', openedAt: now, statusChangedAt: now })
       .returning();
     return { payment: p!, created: true };
   });
@@ -57,7 +57,7 @@ export async function startPayment(applicantId: string, purpose: string, amount:
     // Guarded on CREATED: a fast callback may already have moved it to SUCCESS/FAILED.
     await db
       .update(payments)
-      .set({ status: 'PENDING', lastModifiedAt: await clock.now() })
+      .set({ status: 'PENDING', statusChangedAt: await clock.now() })
       .where(and(eq(payments.id, payment.id), eq(payments.status, 'CREATED')));
   } catch (err) {
     logger.warn({ paymentId: payment.id, err: (err as Error).message }, 'gateway createOrder failed or timed out');
@@ -103,7 +103,7 @@ export async function applySignal(s: {
     }
     if (s.outcome === 'FAILED') {
       if (cur.status === 'CREATED' || cur.status === 'PENDING') {
-        await tx.update(payments).set({ status: 'FAILED', lastModifiedAt: now }).where(eq(payments.id, cur.id));
+        await tx.update(payments).set({ status: 'FAILED', statusChangedAt: now }).where(eq(payments.id, cur.id));
         await logSignal(tx, s, true, 'marked FAILED', now);
         return { result: 'failed' as const, status: 'FAILED' };
       }
@@ -119,7 +119,7 @@ export async function applySignal(s: {
         and(eq(payments.applicantId, cur.applicantId), eq(payments.purpose, cur.purpose), eq(payments.status, 'SUCCESS'), ne(payments.id, cur.id)),
       );
     if (other) {
-      await tx.update(payments).set({ status: 'DUPLICATE', gatewayTxnId: s.txnId, lastModifiedAt: now }).where(eq(payments.id, cur.id));
+      await tx.update(payments).set({ status: 'DUPLICATE', gatewayTxnId: s.txnId, statusChangedAt: now }).where(eq(payments.id, cur.id));
       const refundId = await requestRefund(tx, cur.id, cur.amount, `duplicate charge; fee already paid by ${other.id}`);
       await logSignal(tx, s, true, 'duplicate capture -> refund', now);
       return { result: 'duplicate_refunded' as const, status: 'DUPLICATE', refundId };
@@ -129,11 +129,11 @@ export async function applySignal(s: {
     // reject cur becoming SUCCESS alongside a live CREATED/PENDING row.
     await tx
       .update(payments)
-      .set({ status: 'SUPERSEDED', lastModifiedAt: now })
+      .set({ status: 'SUPERSEDED', statusChangedAt: now })
       .where(
         and(eq(payments.applicantId, cur.applicantId), eq(payments.purpose, cur.purpose), inArray(payments.status, [...OPEN]), ne(payments.id, cur.id)),
       );
-    await tx.update(payments).set({ status: 'SUCCESS', gatewayTxnId: s.txnId, lastModifiedAt: now }).where(eq(payments.id, cur.id));
+    await tx.update(payments).set({ status: 'SUCCESS', gatewayTxnId: s.txnId, statusChangedAt: now }).where(eq(payments.id, cur.id));
     if (cur.purpose === 'EXAM_FEE') {
       await tx.update(applicants).set({ feeStatus: 'PAID' }).where(eq(applicants.id, cur.applicantId));
     }
@@ -173,7 +173,7 @@ export async function requestRefund(tx: Tx, paymentId: string, amount: number, r
   const id = randomUUID();
   const inserted = await tx
     .insert(refunds)
-    .values({ id, paymentId, amount, reason, status: 'REQUESTED', createdAt: await clock.now() })
+    .values({ id, paymentId, amount, reason, status: 'REQUESTED' })
     .onConflictDoNothing({ target: refunds.paymentId })
     .returning({ id: refunds.id });
   if (inserted[0]) return inserted[0].id;
@@ -225,7 +225,7 @@ export async function reconcile(paymentId: string) {
   if (st === 'SUCCESS') return (await applySignal({ paymentId, outcome: 'SUCCESS', source: 'status_query', txnId: res.body.txnId, raw: res.body })).result;
   if (st === 'FAILED' || st === 'CANCELLED') return (await applySignal({ paymentId, outcome: 'FAILED', source: 'status_query', raw: res.body })).result;
 
-  const age = (await clock.now()).getTime() - p.createdAt.getTime();
+  const age = (await clock.now()).getTime() - p.openedAt.getTime();
   if (age > config.orderTtlMs) {
     const c = await gateway.cancel(p.id);
     const outcome: Outcome = c.body?.status === 'SUCCESS' ? 'SUCCESS' : c.body?.status === 'CANCELLED' ? 'FAILED' : 'PENDING';
@@ -240,7 +240,7 @@ export async function sweep() {
   const stale = await db
     .select({ id: payments.id })
     .from(payments)
-    .where(and(inArray(payments.status, [...OPEN]), lt(payments.lastModifiedAt, new Date(now.getTime() - config.reconcileAfterMs))))
+    .where(and(inArray(payments.status, [...OPEN]), lt(payments.statusChangedAt, new Date(now.getTime() - config.reconcileAfterMs))))
     .limit(1000);
   // 30s bucket in the jobId: dedupes overlapping sweeps but still allows a fresh attempt next window.
   const bucket = Math.floor(Date.now() / 30_000);
