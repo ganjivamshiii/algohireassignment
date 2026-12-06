@@ -13,15 +13,21 @@ git clone <your repo url> parikshahub && cd parikshahub
 
 ## 2. Configuration
 
-Create `.env` next to `docker-compose.yml`:
+Copy [.env.example](../.env.example) to `.env` next to `docker-compose.yml` (`.env` is gitignored) and set:
 
 ```bash
-JWT_SECRET=<long random string>              # openssl rand -hex 32
+JWT_SECRET=<long random string>              # openssl rand -hex 32, like every secret below
+GATEWAY_SECRET=<long random string>
+POSTGRES_PASSWORD=<long random string>       # set before the first start: Postgres reads it only when its volume is created
+MINIO_ROOT_USER=<name>
+MINIO_ROOT_PASSWORD=<long random string>     # also set before the first start
 PUBLIC_BASE_URL=https://exam.example.com/api/allocation   # printed in admit-card QR codes
 S3_PUBLIC_ENDPOINT=https://files.example.com             # where browsers fetch signed PDF/sheet links
 GATEWAY_PUBLIC_URL=https://pay.example.com               # simulator checkout page shown to candidates
 ENABLE_TEST_CONTROLS=true                    # keep true for the demo (clock, chaos, faults); false for anything real
 ```
+
+With `ENABLE_TEST_CONTROLS=false`, every service refuses to start while a secret is unset or still at its public dev value ([packages/common/src/env.ts](../packages/common/src/env.ts)), so a forgotten secret stops the deploy instead of leaving it open.
 
 ## 3. TLS and routing (Caddy)
 
