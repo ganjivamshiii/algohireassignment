@@ -77,29 +77,29 @@ Each scenario's injected fault, what could go wrong and how it is prevented: [di
 
 Every scenario runs with `docker compose run --rm runner scenario <n>`. After each one, the runner also re-checks every invariant across all services and the simulators' own ledgers (gateway money, vendor messages, department receipts).
 
-Final run on a fresh stack (`docker compose run --rm runner all`, seed 42): **18/18 scenarios passed, 687/687 checks**. Scenario 19 (our own addition, not in the brief) was added afterwards and passed on the same stack: 46/46.
+Final run on a fresh stack (`docker compose run --rm runner all`, seed 42), after the code-review fixes: **scenarios 1–18 all passed, 705/705 checks**. Scenario 19 (our own addition, not in the brief) then passed on the same stack, 54/54, and scenario 5 passed a second time there (41/41), showing the scenarios can be re-run. `runner all` now runs all 19.
 
 | # | Scenario | Result | Checks |
 |---:|---|---|---:|
-| 1 | Payment: gateway timeout, duplicate callback (one an hour late), missing callback | ✅ pass | 43/43 |
-| 2 | Allocation: no overfill, accessibility met, identical re-run | ✅ pass | 36/36 |
-| 3 | Centre cancelled after cards issued: relocate, reissue, notify once | ✅ pass | 42/42 |
-| 4 | Admit cards: worker killed halfway, no gaps, no duplicates | ✅ pass | 36/36 |
-| 5 | Photo changed during a bulk card run: the urgent reissue jumps the queue | ✅ pass | 40/40 |
-| 6 | Card status checked under load during a bulk run | ✅ pass | 39/39 |
-| 7 | Scanning: upload breaks halfway and resumes; a batch uploaded twice | ✅ pass | 36/36 |
-| 8 | Scanning: 3,000 unreadable sheets go to human review; scoring carries on | ✅ pass | 37/37 |
-| 9 | Objections: 12,000 filed and paid; upheld ones refunded exactly once | ✅ pass | 37/37 |
-| 10 | Revised key: 3 answers changed, 1 dropped; re-score, re-normalise, explain | ✅ pass | 35/35 |
-| 11 | Re-scoring: a scoring worker crashes halfway | ✅ pass | 39/39 |
-| 12 | Publication at an announced minute; lookups survive peak with scoring stopped | ✅ pass | 39/39 |
-| 13 | SMS at 100/s with 2% silent drops; WhatsApp fallback; nobody missed or messaged twice | ✅ pass | 37/37 |
-| 14 | Correction after publication: revision 2, departments notified (two down for a day) | ✅ pass | 42/42 |
-| 15 | Attendance arrives late and out of order; sheets for absentees flagged | ✅ pass | 37/37 |
-| 16 | Scanning: corrupt image does not block the queue; someone is told | ✅ pass | 38/38 |
-| 17 | Event versions side by side: FeePaid v1 and v2 in flight, old consumer unaffected | ✅ pass | 37/37 |
-| 18 | Merit list deleted and rebuilt identically from history | ✅ pass | 37/37 |
-| 19 | Real-size photo uploaded through the web front door (nginx); retry, oversize and fake files | ✅ pass | 46/46 |
+| 1 | Payment: gateway timeout, duplicate callback (one an hour late), missing callback | ✅ pass | 44/44 |
+| 2 | Allocation: no overfill, accessibility met, identical re-run | ✅ pass | 37/37 |
+| 3 | Centre cancelled after cards issued: relocate, reissue, notify once | ✅ pass | 43/43 |
+| 4 | Admit cards: worker killed halfway, no gaps, no duplicates | ✅ pass | 37/37 |
+| 5 | Photo changed during a bulk card run: the urgent reissue jumps the queue | ✅ pass | 41/41 |
+| 6 | Card status checked under load during a bulk run | ✅ pass | 40/40 |
+| 7 | Scanning: upload breaks halfway and resumes; a batch uploaded twice | ✅ pass | 37/37 |
+| 8 | Scanning: 3,000 unreadable sheets go to human review; scoring carries on | ✅ pass | 38/38 |
+| 9 | Objections: 12,000 filed and paid; upheld ones refunded exactly once | ✅ pass | 38/38 |
+| 10 | Revised key: 3 answers changed, 1 dropped; re-score, re-normalise, explain | ✅ pass | 36/36 |
+| 11 | Re-scoring: a scoring worker crashes halfway | ✅ pass | 40/40 |
+| 12 | Publication at an announced minute; lookups survive peak with scoring stopped | ✅ pass | 40/40 |
+| 13 | SMS at 100/s with 2% silent drops; WhatsApp fallback; nobody missed or messaged twice | ✅ pass | 38/38 |
+| 14 | Correction after publication: revision 2, departments notified (two down for a day) | ✅ pass | 43/43 |
+| 15 | Attendance arrives late and out of order; sheets for absentees flagged | ✅ pass | 38/38 |
+| 16 | Scanning: corrupt image does not block the queue; someone is told | ✅ pass | 39/39 |
+| 17 | Event versions side by side: FeePaid v1 and v2 in flight, old consumer unaffected | ✅ pass | 38/38 |
+| 18 | Merit list deleted and rebuilt identically from history | ✅ pass | 38/38 |
+| 19 | Real-size photo uploaded through the web front door (nginx); retry, oversize and fake files | ✅ pass | 54/54 |
 
 Scenario 19 exists because scenarios 1–18 call the services directly with a 1×1 test image, so they never touched nginx. A 1.5 MB phone photo would have been refused there with 413 (nginx's default 1 MB body limit), leaving the candidate unable to complete the mandatory photo step. It now uploads a real-size photo through port 80 of the web container exactly as a browser does.
 

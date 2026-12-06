@@ -37,7 +37,7 @@ const SCENARIOS: Record<string, { title: string; fn: Fn }> = {
 };
 
 // Explicit order because integer-like keys iterate numerically: cards before 3/5/6, objections open for 17, results before 13/14/18.
-const ORDER = ['1', '2', '4', '3', '5', '6', '7', '16', '8', '15', '9', '17', '11', '10', '12', '13', '14', '18'];
+const ORDER = ['1', '2', '4', '3', '5', '6', '19', '7', '16', '8', '15', '9', '17', '11', '10', '12', '13', '14', '18'];
 
 const args = process.argv.slice(2);
 const cmd = args[0] ?? 'list';
